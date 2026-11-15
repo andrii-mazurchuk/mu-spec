@@ -3241,6 +3241,8 @@ def review_layer(
     rather than reading whole documents."""
     if layer not in ALL_LAYERS:
         raise ServiceError(f"'layer' must be one of {ALL_LAYERS}")
+    # One read for every entry's comments, not one per entry (11-15).
+    inbox = inbox.snapshot()
     manifest = store.load_manifest(project)
     graph = store.load_graph(project)
 

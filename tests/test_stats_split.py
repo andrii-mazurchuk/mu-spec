@@ -54,6 +54,27 @@ def test_stats_reads_the_inbox_once_however_many_projects(store, prompts):
     assert len(reads) == 1
 
 
+def test_a_layer_review_reads_the_inbox_once(store, prompts):
+    """It read the whole shared inbox once per entry to find that entry's
+    comments: 5.4s for one layer of a large project, and proxy timeouts on
+    fernhollow-boxes under parallel calls (11-15)."""
+    mid = seed(store, prompts)
+    call(store, prompts, "POST", "/projects/m/amendments", {
+        "slice": "listings", "in_response_to": mid,
+        "entries": [{"layer": "B", "title": "a second", "derives_from": ["I-01"]}]})
+    reads = []
+
+    class Counting(Inbox):
+        def _read(self):
+            reads.append(1)
+            return super()._read()
+
+    status, _, _ = handle("GET", "/projects/m/review?layer=B", store, prompts, None,
+                          now_fn=lambda: 1.0, inbox=Counting(store.inbox_path()))
+    assert status == 200
+    assert len(reads) == 1
+
+
 def test_structure_carries_what_left_stats(store, prompts):
     seed(store, prompts)
     status, out = call(store, prompts, "GET", "/stats/structure")
