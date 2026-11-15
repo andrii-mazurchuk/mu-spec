@@ -96,7 +96,7 @@ def test_a_preview_answers_what_the_commit_then_does_and_writes_nothing(store, p
     assert preview["tests_of_dependents"] == ["T-02"]
     assert preview["repointed_modules"] == [
         {"module": "core.py", "was": ["S-01", "S-02"], "now": ["S-02", "S-03"]}]
-    assert not preview["gates"]["sound"]
+    assert not preview["gates_delta"]["sound"]
 
     status, real = amend(store, prompts, mid, SUPERSEDE, slice="s")
     assert status == 200

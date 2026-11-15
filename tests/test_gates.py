@@ -355,3 +355,22 @@ def test_a_live_entry_still_citing_a_retired_id_is_reported_with_its_successor()
     found = [(str(f.id), f.detail) for f in admission_gates(graph) if f.kind == RETIRED_MENTION]
     assert found == [("S-03", "cites retired S-01 (now S-02) in its body")]
     assert RETIRED_MENTION not in service._BLOCKING
+
+
+def test_a_retired_mention_is_cosmetic_and_does_not_cost_complete():
+    """Andrey 11-14: a session clearing these re-issued 108 of 121 spec
+    entries. Ship renders the citation `S-02 (was S-01)` already."""
+    from mu_spec import service
+    from mu_spec.storage import Manifest
+
+    graph = Graph([
+        _entry("I-01"), _entry("B-01", "I-01"), _entry("A-01", "B-01"),
+        Entry(id=parse("S-01"), derives_from=(parse("A-01"),), body="old"),
+        Entry(id=parse("S-02"), derives_from=(parse("A-01"),), supersedes=parse("S-01"), body="new"),
+        Entry(id=parse("S-03"), derives_from=(parse("A-01"),), body="Calls S-01's `load`."),
+        _entry("T-02", "S-02"), _entry("T-03", "S-03"),
+    ])
+    manifest = Manifest(project="m", modules={"a.py": {parse("S-02"), parse("S-03")}})
+    report = service._gate_report(graph, manifest)
+    assert [c["kind"] for c in report["cosmetic"]] == ["retired_mention"]
+    assert "retired_mention" not in {f["kind"] for f in report["findings"]}

@@ -33,6 +33,7 @@ from mu_spec.gates import (
     BAD_DEPENDENCY,
     BAD_IMPORT,
     ORPHAN,
+    RETIRED_MENTION,
     STRANDED,
     TWO_SUCCESSORS,
     admission_gates,
@@ -104,6 +105,8 @@ _BLOCKING = (
     ORPHAN, BAD_DEPENDENCY, STRANDED, BAD_IMPORT,
     BAD_MODULE_IMPORT, UNDECLARED_PATH,
 )
+# Reported in their own list and never counted against `complete`.
+COSMETIC = (RETIRED_MENTION,)
 
 
 class ServiceError(ValueError):
@@ -172,6 +175,11 @@ def _gate_report(graph: Graph, manifest: Manifest) -> dict[str, Any]:
         key=lambda f: (sort_key(f.id), f.kind),
     )
     slice_findings = slice_gates(manifest, graph)
+    # Cosmetic (Andrey, 11-14): stored prose citing a retired id. Ship renders
+    # it "X (was Y)", so nothing reads it wrong, and counting it against
+    # `complete` made sessions re-issue whole layers to clear it.
+    cosmetic = [f for f in findings if f.kind in COSMETIC]
+    findings = [f for f in findings if f.kind not in COSMETIC]
     return {
         "sound": not any(f.kind in _BLOCKING for f in findings)
         and not slice_findings,
@@ -179,6 +187,9 @@ def _gate_report(graph: Graph, manifest: Manifest) -> dict[str, Any]:
         "clean": not findings and not slice_findings,
         "findings": [
             {"kind": f.kind, "id": str(f.id), "detail": f.detail} for f in findings
+        ],
+        "cosmetic": [
+            {"kind": f.kind, "id": str(f.id), "detail": f.detail} for f in cosmetic
         ],
         "slice_findings": [
             {"kind": f.kind, "slice": f.slice, "detail": f.detail}
@@ -465,7 +476,8 @@ def _idempotent(store: ProjectStore, project: str, kind: str, body: dict,
         return run()
     if not isinstance(key, str) or not key.strip():
         raise ServiceError("'idempotency_key' must be a non-empty string")
-    content = {k: v for k, v in body.items() if k not in ("idempotency_key", "actor")}
+    # `full` shapes the reply, not the write.
+    content = {k: v for k, v in body.items() if k not in ("idempotency_key", "actor", "full")}
     digest = hashlib.sha256(json.dumps({"kind": kind, "body": content},
                                        sort_keys=True, default=str).encode()).hexdigest()
     with store.lock:
@@ -1109,8 +1121,29 @@ def _submit_amendment(
             {"kind": f.kind, "id": str(f.id), "detail": f.detail}
             for f in same_wave_edges(Graph(existing), manifest, after, after_manifest)
         ],
-        "gates": _gate_report(after, after_manifest),
+        **_gates_reply(report_before, _gate_report(after, after_manifest),
+                       body.get("full") is True),
     }
+
+
+def _gates_reply(before: dict, after: dict, full: bool) -> dict:
+    """The whole report on `full`, else what this amendment changed in it
+    (Andrey, 11-14). The whole report is every finding in the project, about
+    25k tokens on a large one, sent back for a one-line wording fix."""
+    if full:
+        return {"gates": after}
+
+    def keyed(report: dict) -> dict:
+        rows = report["findings"] + report["slice_findings"]
+        return {(r["kind"], r.get("id") or r.get("slice"), r["detail"]): r for r in rows}
+
+    was, now = keyed(before), keyed(after)
+    return {"gates_delta": {
+        "sound": after["sound"],
+        "complete": after["complete"],
+        "added": [now[k] for k in now if k not in was],
+        "resolved": [was[k] for k in was if k not in now],
+    }}
 
 
 # -- reading ----------------------------------------------------------------

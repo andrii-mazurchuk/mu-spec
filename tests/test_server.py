@@ -623,7 +623,7 @@ def test_an_amendment_leaving_something_unserved_is_still_admitted(store, prompt
     )
     assert status == 200
     assert payload["admitted"] is True
-    assert [f["id"] for f in payload["gates"]["findings"]] == ["B-01"]
+    assert [f["id"] for f in payload["gates_delta"]["added"]] == ["B-01"]
 
 
 # -- 5. retrieve the final layer --------------------------------------------
@@ -1115,7 +1115,7 @@ def test_a_one_way_dependency_between_slices_is_admitted(store, prompts):
         depends_on=["S-01"],
     )
     assert (status, payload["admitted"]) == (200, True)
-    assert payload["gates"]["slice_findings"] == []
+    assert not [f for f in payload["gates_delta"]["added"] if "slice" in f]
 
 
 def test_no_slice_context_is_issued_while_slices_cycle(store, prompts):
@@ -3638,7 +3638,7 @@ def test_an_interface_preserving_supersession_strands_nothing(store, prompts):
     })
     assert status == 200 and payload["admitted"] is True
     assert payload["stale_references"] == []
-    assert payload["gates"]["sound"] is True
+    assert payload["gates_delta"]["sound"] is True
     _, entry = call(store, prompts, "GET", "/projects/m/entries/S-01")
     assert entry["derives_from"] == ["A-02"]
     _, old = call(store, prompts, "GET", "/projects/m/entries/A-02")
