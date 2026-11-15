@@ -109,6 +109,9 @@ _BLOCKING = (
 # Reported in their own list and never counted against `complete`
 # (retired 11-14, unlinked 11-15).
 COSMETIC = (RETIRED_MENTION, UNLINKED_MENTION)
+# review_layer's default page size, under the 100k-character tool results
+# that clients refused (11-15).
+REVIEW_MAX_CHARS = 60_000
 
 
 class ServiceError(ValueError):
@@ -3237,12 +3240,29 @@ def review_layer(
     project: str,
     layer: str,
     slice_name: str | None,
+    after: str | None = None,
+    max_chars: Any = None,
 ) -> dict:
     """Read a layer with each entry's justification chain attached, so a
     reviewer sees the decision and what it claims to serve in one place
-    rather than reading whole documents."""
+    rather than reading whole documents.
+
+    Paged under `max_chars` (11-15): replies of 114k-143k characters were
+    refused by the caller's own token cap. `next_after` is the cursor, null on
+    the last page; 0 means no cap. A page always holds at least one entry, so
+    a single huge body is returned rather than looping forever. `gates` covers
+    only the entries on the page, since the project's whole report was a
+    large share of every reply."""
     if layer not in ALL_LAYERS:
         raise ServiceError(f"'layer' must be one of {ALL_LAYERS}")
+    try:
+        cap = REVIEW_MAX_CHARS if max_chars in (None, "") else int(max_chars)
+    except (TypeError, ValueError) as exc:
+        raise ServiceError("'max_chars' must be a number (0 for no cap)") from exc
+    try:
+        start = parse(after) if after else None
+    except InvalidIdentifier as exc:
+        raise ServiceError(f"'after': {exc}") from exc
     # One read for every entry's comments, not one per entry (11-15).
     inbox = inbox.snapshot()
     manifest = store.load_manifest(project)
@@ -3254,13 +3274,30 @@ def review_layer(
             raise ServiceError(f"unknown slice {slice_name!r}")
         members = manifest.slices[slice_name].members
 
+    report = _gate_report(graph, manifest)
+    gates = {k: v for k, v in report.items() if k not in ("findings", "cosmetic", "slice_findings")}
+    gates["slice_findings"] = [f for f in report["slice_findings"]
+                               if slice_name is None or f["slice"] == slice_name]
+    per_entry: dict[str, list] = {}
+    for kind in ("findings", "cosmetic"):
+        for f in report[kind]:
+            per_entry.setdefault(f["id"], []).append((kind, f))
+
     rows = []
-    for entry in graph.entries():
+    used = len(json.dumps({"project": project, "layer": layer, "slice": slice_name,
+                           "entries": [], "gates": gates, "max_chars": cap,
+                           "next_after": "X-0000"}))
+    more = False
+    for entry in sorted(graph.entries(), key=lambda e: sort_key(e.id)):
         if entry.id.layer != layer:
             continue
         if members is not None and entry.id not in members:
             continue
-        rows.append(
+        if start is not None and sort_key(entry.id) <= sort_key(start):
+            continue
+        if more:
+            break
+        row = (
             {
                 **_entry_view(entry, full=True),
                 "slice": manifest.slice_of(entry.id),
@@ -3282,13 +3319,24 @@ def review_layer(
                 ],
             }
         )
+        cost = len(json.dumps(row)) + len(json.dumps(per_entry.get(str(entry.id), []))) + 2
+        if cap and rows and used + cost > cap:
+            more = True
+            continue
+        used += cost
+        rows.append(row)
 
+    shown = {r["id"] for r in rows}
+    for kind in ("findings", "cosmetic"):
+        gates[kind] = [f for f in report[kind] if f["id"] in shown]
     return {
         "project": project,
         "layer": layer,
         "slice": slice_name,
         "entries": rows,
-        "gates": _gate_report(graph, manifest),
+        "gates": gates,
+        "max_chars": cap,
+        "next_after": rows[-1]["id"] if more and rows else None,
     }
 
 

@@ -750,12 +750,17 @@ def _tools() -> list[dict[str, Any]]:
             "the decision and what it claims to serve in one place. `layer` "
             "is one of " + ", ".join(f"{l} ({LAYER_NAMES[l]})" for l in layers)
             + ". T reads the scenarios, which is where the second source of "
-            "truth gets reviewed. `gates` is the check_gates report; at S, "
+            "truth gets reviewed. `gates` is the check_gates report narrowed "
+            "to the entries on this page; at S, "
             "`unknown_member` and `undefined_name` are where sibling "
-            "contracts disagree on a shared interface.",
+            "contracts disagree on a shared interface. Paged: a reply stays "
+            "under `max_chars` (default 60000; 0 for no cap) and gives "
+            "`next_after` -- pass it back as `after` for the next page; null "
+            "means the last page. Pass `slice` to read one column at a time.",
             "GET",
             "/projects/{project}/review",
-            {"project": s, "layer": enum(layers), "slice": s},
+            {"project": s, "layer": enum(layers), "slice": s, "after": s,
+             "max_chars": {"type": "integer"}},
             ("project", "layer"),
         ),
         tool(
@@ -1974,7 +1979,8 @@ def _handle(
                 JSON,
                 json.dumps(
                     service.review_layer(
-                        store, inbox, project, query["layer"], query.get("slice")
+                        store, inbox, project, query["layer"], query.get("slice"),
+                        after=query.get("after"), max_chars=query.get("max_chars"),
                     )
                 ),
             )

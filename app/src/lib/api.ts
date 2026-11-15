@@ -213,9 +213,19 @@ export function entry(project: string, id: string) {
   return bodies.get(k)!
 }
 
-/** One whole layer with bodies, as a reviewer reads it: one request per layer, never one per entry. */
+/** One whole layer with bodies, as a reviewer reads it: one request per page, never one per entry.
+ * The unit pages a review under a size cap (11-15), so this follows `next_after` to the end. */
 export type Reviewed = { id: string; title: string; body: string; slice: string | null; derives_from: string[] }
-export const reviewLayer = (project: string, layer: string) =>
-  get<{ entries: Reviewed[] }>(`projects/${enc(project)}/review?layer=${enc(layer)}`).then(d => d.entries ?? [])
+export async function reviewLayer(project: string, layer: string): Promise<Reviewed[]> {
+  const rows: Reviewed[] = []
+  let after: string | null = null
+  do {
+    const page: { entries?: Reviewed[]; next_after?: string | null } = await get(
+      `projects/${enc(project)}/review?layer=${enc(layer)}${after ? `&after=${enc(after)}` : ""}`)
+    rows.push(...(page.entries ?? []))
+    after = page.next_after ?? null
+  } while (after)
+  return rows
+}
 
 export const watchEmission = (project: string) => () => get<ShipState>(`projects/${enc(project)}/emit`)
