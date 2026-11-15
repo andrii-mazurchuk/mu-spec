@@ -737,6 +737,11 @@ def _submit_amendment(
         message = _require_message(inbox, body)
     cite_id = issue.id if issue else message.id
     request_type = "issue" if issue else message.type
+    closes = body.get("closes_issue") is True
+    if closes and not issue:
+        raise ServiceError(
+            "'closes_issue' closes the issue this amendment cites; it cites "
+            f"{cite_id}, which is not an issue")
     items = body.get("entries")
     if not isinstance(items, list) or not items:
         raise ServiceError("'entries' must be a non-empty list")
@@ -1065,6 +1070,13 @@ def _submit_amendment(
     repointed = store.append(project, staged, slice_name=slice_name)
     created = [str(e.id) for e in sorted(staged, key=lambda e: sort_key(e.id))]
     (issues if issue else inbox).record_produced(cite_id, created)
+    # Sent on the last amendment of a fix, never implied by the first: a fix
+    # propagates down in further amendments citing the same issue, and a
+    # closed issue can no longer be cited (11-15).
+    if closes and not isinstance(issues, _ReadOnly):
+        close_issue(issues, cite_id,
+                    {"status": RESOLVED, "note": f"closed by the amendment that created {', '.join(created)}"},
+                    now_fn, str(body.get("actor") or "amendment"), events)
 
     after = store.load_graph(project)
     after_manifest = store.load_manifest(project)
@@ -1116,6 +1128,8 @@ def _submit_amendment(
         "repointed_modules": repointed,
         "restate_or_keep": restate_or_keep,
         "dependents_stranded": dependents_stranded,
+        # The issue `closes_issue` closed (a dry run names what it would close).
+        "closed_issue": cite_id if closes else None,
         # Tests of the entries depending on what this retires, at any
         # distance: their fixtures may assert what the change removed.
         "tests_of_dependents": consumer_tests,

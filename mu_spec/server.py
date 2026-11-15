@@ -271,6 +271,12 @@ def _tools() -> list[dict[str, Any]]:
             "complete, and only the findings this amendment `added` or "
             "`resolved` -- not the project's whole report; send 'full': "
             "true for that as `gates`. A dry run answers the same way. "
+            "When the amendment cites an issue and is the LAST of its fix, "
+            "send 'closes_issue': true to close that issue resolved with what "
+            "it produced (`closed_issue` in the reply). Leave it off until "
+            "then: a fix propagates downward citing the same issue, and a "
+            "closed issue can no longer be cited. close_issue remains for "
+            "already-answered and rejected. "
             "Validated as one "
             "transaction: an "
             "amendment introducing an orphan, a broken horizontal edge, a "
@@ -344,6 +350,8 @@ def _tools() -> list[dict[str, Any]]:
                 "entries": {"type": "array", "items": {"type": "object"}},
                 "dry_run": {"type": "boolean"},
                 "idempotency_key": s,
+                "full": {"type": "boolean"},
+                "closes_issue": {"type": "boolean"},
             },
             ("project", "in_response_to", "entries"),
         ),
