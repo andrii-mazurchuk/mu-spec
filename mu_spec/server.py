@@ -28,7 +28,7 @@ from mu_spec import (
     dashboard, docs, emit as emitting, github, lifecycle as lc, service, units,
 )
 from mu_spec.service import AUDIT_LAYERS, AUDIT_OUTCOMES, ServiceError
-from mu_spec.identifiers import ALL_LAYERS, LAYER_NAMES, SEPARATOR_CLASS
+from mu_spec.identifiers import ALL_LAYERS, INTENT, LAYER_NAMES, SEPARATOR_CLASS
 from mu_spec.inbox import Inbox, InboxError, TYPES
 from mu_spec.issues import KINDS as ISSUE_KINDS, STATUSES as ISSUE_STATUSES
 from mu_spec.issues import IssueError, IssueLog
@@ -560,7 +560,7 @@ def _tools() -> list[dict[str, Any]]:
             "`truncated`; fetch one by id if you need it.",
             "GET",
             "/projects/{project}/slice-context",
-            {"project": s, "slice": s, "layer": enum([l for l in layers if l != "I"]),
+            {"project": s, "slice": s, "layer": enum([l for l in layers if l != INTENT]),
              "max_chars": {"type": "integer"}},
             ("project", "slice"),
         ),

@@ -1,3 +1,5 @@
 # The dashboard is built from app/ and committed; CI diffs it against a fresh build.
 # LF everywhere so a Windows checkout matches the build byte for byte; -diff because it is one minified line.
 mu_spec/dashboard.html text eol=lf -diff linguist-generated
+# The page is built from these; LF so a Windows build matches CI byte for byte.
+app/** text=auto eol=lf
