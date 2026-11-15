@@ -554,10 +554,13 @@ def _tools() -> list[dict[str, Any]]:
             "or T (intent is not sliced); `neighbours` gives each depends_on "
             "entry outside the set as its title plus interface lines "
             "(Imports, Errors, top-level signatures) and no body; "
-            "`open_issues` lists the slice's open issues. The reply stays "
-            "under `max_chars` (default 60000; 0 for no cap) by dropping "
-            "ancestor bodies from the top layer down, each named in "
-            "`truncated`; fetch one by id if you need it.",
+            "`open_issues` lists the slice's open issues. `max_chars` "
+            "(default 60000; 0 for no cap) is a budget for the ANCESTORS "
+            "only: over it, ancestor bodies are dropped from the top layer "
+            "down, each named in `truncated` (fetch one by id if you need "
+            "it). `entries` are always whole, so a large slice can exceed "
+            "the cap; read a big slice's entries with review_layer, which "
+            "pages.",
             "GET",
             "/projects/{project}/slice-context",
             {"project": s, "slice": s, "layer": enum([l for l in layers if l != INTENT]),
