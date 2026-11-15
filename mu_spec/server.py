@@ -811,7 +811,7 @@ def _tools() -> list[dict[str, Any]]:
             "request, because an amendment writes one layer. "
             "Reporting kinds, which never block: `unserved`, `untested`, "
             "`no_imports_line` (a spec without the line, once the "
-            "project writes it elsewhere), `unlinked_mention`, "
+            "project writes it elsewhere), "
             "`split_ownership`, and five read out of code "
             "(approximations -- each detail says what to check): "
             "`undefined_name` (a spec imports or types over a name no live "
@@ -827,9 +827,10 @@ def _tools() -> list[dict[str, Any]]:
             "the test unit cannot create it; a directory counts as declared "
             "when a declared module lives under it) -- reported here, and "
             "only refused by auto_ship's `tests_assigned`. `cosmetic` lists "
-            "`retired_mention`: a live body citing a retired id. It never "
-            "counts against `complete`, and needs no re-issue -- tickets "
-            "render the citation as `S-02 (was S-01)`.",
+            "`retired_mention` (a live body citing a retired id; tickets "
+            "render it `S-02 (was S-01)`) and `unlinked_mention` (a body "
+            "naming an id it has no edge to). Neither counts against "
+            "`complete`, and neither needs a re-issue.",
             "GET",
             "/projects/{project}/gates",
             {"project": s},

@@ -372,5 +372,13 @@ def test_a_retired_mention_is_cosmetic_and_does_not_cost_complete():
     ])
     manifest = Manifest(project="m", modules={"a.py": {parse("S-02"), parse("S-03")}})
     report = service._gate_report(graph, manifest)
-    assert [c["kind"] for c in report["cosmetic"]] == ["retired_mention"]
+    assert "retired_mention" in {c["kind"] for c in report["cosmetic"]}
     assert "retired_mention" not in {f["kind"] for f in report["findings"]}
+
+
+def test_an_unlinked_mention_is_cosmetic_too():
+    """Andrey 11-15: prose naming an id with no edge to it. Reported, never a
+    reason a project is incomplete."""
+    from mu_spec import service
+
+    assert "unlinked_mention" in {k for k in service.COSMETIC}

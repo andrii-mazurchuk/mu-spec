@@ -34,6 +34,7 @@ from mu_spec.gates import (
     BAD_IMPORT,
     ORPHAN,
     RETIRED_MENTION,
+    UNLINKED_MENTION,
     STRANDED,
     TWO_SUCCESSORS,
     admission_gates,
@@ -105,8 +106,9 @@ _BLOCKING = (
     ORPHAN, BAD_DEPENDENCY, STRANDED, BAD_IMPORT,
     BAD_MODULE_IMPORT, UNDECLARED_PATH,
 )
-# Reported in their own list and never counted against `complete`.
-COSMETIC = (RETIRED_MENTION,)
+# Reported in their own list and never counted against `complete`
+# (retired 11-14, unlinked 11-15).
+COSMETIC = (RETIRED_MENTION, UNLINKED_MENTION)
 
 
 class ServiceError(ValueError):
