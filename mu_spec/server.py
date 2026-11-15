@@ -271,6 +271,12 @@ def _tools() -> list[dict[str, Any]]:
             "complete, and only the findings this amendment `added` or "
             "`resolved` -- not the project's whole report; send 'full': "
             "true for that as `gates`. A dry run answers the same way. "
+            "When the amendment cites an issue and is the LAST of its fix, "
+            "send 'closes_issue': true to close that issue resolved with what "
+            "it produced (`closed_issue` in the reply). Leave it off until "
+            "then: a fix propagates downward citing the same issue, and a "
+            "closed issue can no longer be cited. close_issue remains for "
+            "already-answered and rejected. "
             "Validated as one "
             "transaction: an "
             "amendment introducing an orphan, a broken horizontal edge, a "
@@ -344,6 +350,8 @@ def _tools() -> list[dict[str, Any]]:
                 "entries": {"type": "array", "items": {"type": "object"}},
                 "dry_run": {"type": "boolean"},
                 "idempotency_key": s,
+                "full": {"type": "boolean"},
+                "closes_issue": {"type": "boolean"},
             },
             ("project", "in_response_to", "entries"),
         ),
@@ -540,10 +548,20 @@ def _tools() -> list[dict[str, Any]]:
             "and whether a file implements it yet -- and `untested`, the "
             "contracts with no scenario at all. Read both before writing "
             "scenarios: the first is what not to repeat, the second is the "
-            "work list. Refused if the graph is unsound.",
+            "work list. Refused if the graph is unsound. Use it as the ONE "
+            "read before authoring or auditing a slice at a layer, rather "
+            "than fetching entries one by one: `layer` is B, A, S (default) "
+            "or T (intent is not sliced); `neighbours` gives each depends_on "
+            "entry outside the set as its title plus interface lines "
+            "(Imports, Errors, top-level signatures) and no body; "
+            "`open_issues` lists the slice's open issues. The reply stays "
+            "under `max_chars` (default 60000; 0 for no cap) by dropping "
+            "ancestor bodies from the top layer down, each named in "
+            "`truncated`; fetch one by id if you need it.",
             "GET",
             "/projects/{project}/slice-context",
-            {"project": s, "slice": s},
+            {"project": s, "slice": s, "layer": enum([l for l in layers if l != "I"]),
+             "max_chars": {"type": "integer"}},
             ("project", "slice"),
         ),
         tool(
@@ -750,12 +768,17 @@ def _tools() -> list[dict[str, Any]]:
             "the decision and what it claims to serve in one place. `layer` "
             "is one of " + ", ".join(f"{l} ({LAYER_NAMES[l]})" for l in layers)
             + ". T reads the scenarios, which is where the second source of "
-            "truth gets reviewed. `gates` is the check_gates report; at S, "
+            "truth gets reviewed. `gates` is the check_gates report narrowed "
+            "to the entries on this page; at S, "
             "`unknown_member` and `undefined_name` are where sibling "
-            "contracts disagree on a shared interface.",
+            "contracts disagree on a shared interface. Paged: a reply stays "
+            "under `max_chars` (default 60000; 0 for no cap) and gives "
+            "`next_after` -- pass it back as `after` for the next page; null "
+            "means the last page. Pass `slice` to read one column at a time.",
             "GET",
             "/projects/{project}/review",
-            {"project": s, "layer": enum(layers), "slice": s},
+            {"project": s, "layer": enum(layers), "slice": s, "after": s,
+             "max_chars": {"type": "integer"}},
             ("project", "layer"),
         ),
         tool(
@@ -811,7 +834,7 @@ def _tools() -> list[dict[str, Any]]:
             "request, because an amendment writes one layer. "
             "Reporting kinds, which never block: `unserved`, `untested`, "
             "`no_imports_line` (a spec without the line, once the "
-            "project writes it elsewhere), `unlinked_mention`, "
+            "project writes it elsewhere), "
             "`split_ownership`, and five read out of code "
             "(approximations -- each detail says what to check): "
             "`undefined_name` (a spec imports or types over a name no live "
@@ -827,9 +850,10 @@ def _tools() -> list[dict[str, Any]]:
             "the test unit cannot create it; a directory counts as declared "
             "when a declared module lives under it) -- reported here, and "
             "only refused by auto_ship's `tests_assigned`. `cosmetic` lists "
-            "`retired_mention`: a live body citing a retired id. It never "
-            "counts against `complete`, and needs no re-issue -- tickets "
-            "render the citation as `S-02 (was S-01)`.",
+            "`retired_mention` (a live body citing a retired id; tickets "
+            "render it `S-02 (was S-01)`) and `unlinked_mention` (a body "
+            "naming an id it has no edge to). Neither counts against "
+            "`complete`, and neither needs a re-issue.",
             "GET",
             "/projects/{project}/gates",
             {"project": s},
@@ -1962,7 +1986,9 @@ def _handle(
         if name == "slice_context":
             if not query.get("slice"):
                 return 400, JSON, json.dumps({"error": "'slice' is required"})
-            result = service.get_slice_context(store, project, query["slice"])
+            result = service.get_slice_context(
+                store, project, query["slice"], layer=query.get("layer"),
+                issues=issues, max_chars=query.get("max_chars"))
             return (200 if result["issued"] else 409), JSON, json.dumps(result)
 
         if name == "review":
@@ -1973,7 +1999,8 @@ def _handle(
                 JSON,
                 json.dumps(
                     service.review_layer(
-                        store, inbox, project, query["layer"], query.get("slice")
+                        store, inbox, project, query["layer"], query.get("slice"),
+                        after=query.get("after"), max_chars=query.get("max_chars"),
                     )
                 ),
             )
