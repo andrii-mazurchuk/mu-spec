@@ -47,6 +47,7 @@ from mu_spec.identifiers import (
     ARCHITECTURE,
     BEHAVIOUR,
     INTENT,
+    LAYER_NAMES,
     SPEC,
     TEST,
     Identifier,
@@ -1398,7 +1399,14 @@ def check_gates(store: ProjectStore, project: str) -> dict:
 # -- 5. retrieve the final layer, for producing code ------------------------
 
 
-def get_slice_context(store: ProjectStore, project: str, slice_name: str) -> dict:
+def get_slice_context(
+    store: ProjectStore,
+    project: str,
+    slice_name: str,
+    layer: str | None = None,
+    issues: IssueLog | None = None,
+    max_chars: Any = None,
+) -> dict:
     """One slice, assembled for reading: its spec entries and why they exist.
 
     This is the *reviewing and authoring* context, and it used to claim to be
@@ -1448,7 +1456,23 @@ def get_slice_context(store: ProjectStore, project: str, slice_name: str) -> dic
     Not refused merely for being *incomplete*. Another slice still being
     propagated says nothing about whether this one is ready, and blocking on
     it would mean no slice could ever ship until every slice was finished.
+
+    Since 11-15 it serves an author or auditor of any sliced layer in one
+    read, replacing a fan-out of get_entry calls (62% re-reads on
+    fernhollow-boxes): `layer` (default spec), `neighbours` (each depends_on
+    entry outside this set: title and interface lines, no body),
+    `open_issues` on the slice, and a `max_chars` cap. Over the cap, ancestor
+    bodies are dropped first, deepest first, and named in `truncated`.
     """
+    layer = layer or SPEC
+    if layer not in ALL_LAYERS or layer == INTENT:
+        raise ServiceError(
+            f"'layer' must be one of {[l for l in ALL_LAYERS if l != INTENT]}: "
+            "intent is not sliced")
+    try:
+        cap = REVIEW_MAX_CHARS if max_chars in (None, "") else int(max_chars)
+    except (TypeError, ValueError) as exc:
+        raise ServiceError("'max_chars' must be a number (0 for no cap)") from exc
     manifest = store.load_manifest(project)
     if slice_name not in manifest.slices:
         raise ServiceError(f"unknown slice {slice_name!r}")
@@ -1465,9 +1489,13 @@ def get_slice_context(store: ProjectStore, project: str, slice_name: str) -> dic
         }
 
     members = manifest.slices[slice_name].members
-    write_set = [
-        e for e in graph.entries() if e.id.layer == SPEC and e.id in members
-    ]
+    if layer == TEST:
+        # A test has no slice; its column is its parent spec entry's.
+        write_set = [e for e in graph.entries() if e.id.layer == TEST
+                     and any(p in members for p in e.derives_from)]
+    else:
+        write_set = [e for e in graph.entries() if e.id.layer == layer and e.id in members]
+    read_layer = SPEC if layer == TEST else layer
 
     justification: dict[str, list[dict]] = {}
     for entry in write_set:
@@ -1485,17 +1513,34 @@ def get_slice_context(store: ProjectStore, project: str, slice_name: str) -> dic
         if dep_slice is None:
             continue
         for entry in graph.entries():
-            if entry.id.layer == SPEC and entry.id in dep_slice.members:
+            if entry.id.layer == read_layer and entry.id in dep_slice.members:
                 view = _entry_view(entry, full=False)
                 view["slice"] = dep
                 read_set.append(view)
 
+    own = {e.id for e in write_set}
+    neighbours, seen = [], set()
+    for entry in write_set:
+        for dep in entry.depends_on:
+            found = graph.get(dep)
+            if dep in own or dep in seen or found is None:
+                continue
+            seen.add(dep)
+            neighbours.append({"id": str(dep), "title": found.display_title,
+                               "slice": manifest.slice_of(dep),
+                               "interface": bodies.interface(found.body)})
+
+    open_issues = [
+        i.header() for i in (issues.list(project=project, status=OPEN) if issues else [])
+        if i.target_slice == slice_name or i.target in {str(x) for x in own}
+    ]
+
     # Which contracts in this column already have a scenario, and which do
     # not. Both halves matter to an author: one says do not repeat, the
-    # other is the work list.
+    # other is the work list. Spec only: nothing else is judged by a test.
     scenarios = []
     untested = []
-    for entry in write_set:
+    for entry in (write_set if layer == SPEC else []):
         judged = [
             c for c in graph.children(entry.id) if c.layer == TEST
         ]
@@ -1510,16 +1555,34 @@ def get_slice_context(store: ProjectStore, project: str, slice_name: str) -> dic
             view["implemented"] = bool(manifest.implementers(ident))
             scenarios.append(view)
 
-    return {
+    result = {
         "project": project,
         "slice": slice_name,
+        "layer": LAYER_NAMES[layer],
         "issued": True,
         "entries": [_entry_view(e, full=True) for e in write_set],
         "justification": justification,
         "read_set": read_set,
+        "neighbours": neighbours,
+        "open_issues": open_issues,
         "scenarios": sorted(scenarios, key=lambda v: v["id"]),
         "untested": untested,
+        "max_chars": cap,
+        "truncated": [],
     }
+    # Over the cap, the ancestor bodies furthest up go first: an author needs
+    # the parent it derives from in full and only the existence of the rest.
+    if cap and len(json.dumps(result)) > cap:
+        views = sorted(
+            (v for chain in justification.values() for v in chain if "body" in v),
+            key=lambda v: ALL_LAYERS.index(parse(v["id"]).layer))
+        for view in views:
+            del view["body"]
+            if view["id"] not in result["truncated"]:
+                result["truncated"].append(view["id"])
+            if len(json.dumps(result)) <= cap:
+                break
+    return result
 
 
 # -- work units -------------------------------------------------------------

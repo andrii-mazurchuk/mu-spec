@@ -188,6 +188,23 @@ def _defines(lines, problems) -> tuple[str, ...]:
     return _unique(names)
 
 
+def interface(body: str) -> list[str]:
+    """What a neighbour needs of an entry without its body: the `Imports:` and
+    `Errors:` lines, and each top-level def / class / CONSTANT line in its
+    python fences, verbatim (11-15)."""
+    out, fence = [], None
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            fence = None if fence is not None else stripped[3:].strip().lower()
+            continue
+        if fence is None and stripped.startswith((IMPORTS, ERRORS)):
+            out.append(stripped)
+        elif fence in _PYTHON_FENCES and _TOP_LEVEL.match(line):
+            out.append(line.rstrip())
+    return out
+
+
 # -- CODE FACTS --------------------------------------------------------------
 #
 # What the report-only kinds (M4, M6, M7, M9) read out of a body's code. All

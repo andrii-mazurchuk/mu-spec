@@ -548,10 +548,20 @@ def _tools() -> list[dict[str, Any]]:
             "and whether a file implements it yet -- and `untested`, the "
             "contracts with no scenario at all. Read both before writing "
             "scenarios: the first is what not to repeat, the second is the "
-            "work list. Refused if the graph is unsound.",
+            "work list. Refused if the graph is unsound. Use it as the ONE "
+            "read before authoring or auditing a slice at a layer, rather "
+            "than fetching entries one by one: `layer` is B, A, S (default) "
+            "or T (intent is not sliced); `neighbours` gives each depends_on "
+            "entry outside the set as its title plus interface lines "
+            "(Imports, Errors, top-level signatures) and no body; "
+            "`open_issues` lists the slice's open issues. The reply stays "
+            "under `max_chars` (default 60000; 0 for no cap) by dropping "
+            "ancestor bodies from the top layer down, each named in "
+            "`truncated`; fetch one by id if you need it.",
             "GET",
             "/projects/{project}/slice-context",
-            {"project": s, "slice": s},
+            {"project": s, "slice": s, "layer": enum([l for l in layers if l != "I"]),
+             "max_chars": {"type": "integer"}},
             ("project", "slice"),
         ),
         tool(
@@ -1976,7 +1986,9 @@ def _handle(
         if name == "slice_context":
             if not query.get("slice"):
                 return 400, JSON, json.dumps({"error": "'slice' is required"})
-            result = service.get_slice_context(store, project, query["slice"])
+            result = service.get_slice_context(
+                store, project, query["slice"], layer=query.get("layer"),
+                issues=issues, max_chars=query.get("max_chars"))
             return (200 if result["issued"] else 409), JSON, json.dumps(result)
 
         if name == "review":
