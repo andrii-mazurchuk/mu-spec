@@ -274,4 +274,4 @@ def test_the_amendment_reports_a_same_wave_edge_and_admits_it(store, prompts):
                      "depends_on": ["S-02"]}]})
     assert status == 200 and payload["admitted"] is True
     assert [f["id"] for f in payload["same_wave_edges"]] == ["S-03"]
-    assert payload["gates"]["sound"] is True
+    assert payload["gates_delta"]["sound"] is True

@@ -267,7 +267,11 @@ def _tools() -> list[dict[str, Any]]:
             "field is refused, 'slice' included: the slice is named once, on "
             "the amendment. Replacing an entry that sits in a slice needs "
             "that amendment-level 'slice', or the replacement would land "
-            "unassigned. Validated as one "
+            "unassigned. The reply carries `gates_delta` -- sound, "
+            "complete, and only the findings this amendment `added` or "
+            "`resolved` -- not the project's whole report; send 'full': "
+            "true for that as `gates`. A dry run answers the same way. "
+            "Validated as one "
             "transaction: an "
             "amendment introducing an orphan, a broken horizontal edge, a "
             "slice cycle, a "
@@ -808,7 +812,7 @@ def _tools() -> list[dict[str, Any]]:
             "Reporting kinds, which never block: `unserved`, `untested`, "
             "`no_imports_line` (a spec without the line, once the "
             "project writes it elsewhere), `unlinked_mention`, "
-            "`retired_mention`, `split_ownership`, and five read out of code "
+            "`split_ownership`, and five read out of code "
             "(approximations -- each detail says what to check): "
             "`undefined_name` (a spec imports or types over a name no live "
             "spec defines in a code block), `unknown_member` (a spec reads "
@@ -822,7 +826,10 @@ def _tools() -> list[dict[str, Any]]:
             "declared module's top directory that no module declares, so "
             "the test unit cannot create it; a directory counts as declared "
             "when a declared module lives under it) -- reported here, and "
-            "only refused by auto_ship's `tests_assigned`.",
+            "only refused by auto_ship's `tests_assigned`. `cosmetic` lists "
+            "`retired_mention`: a live body citing a retired id. It never "
+            "counts against `complete`, and needs no re-issue -- tickets "
+            "render the citation as `S-02 (was S-01)`.",
             "GET",
             "/projects/{project}/gates",
             {"project": s},

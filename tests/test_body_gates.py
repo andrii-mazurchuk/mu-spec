@@ -305,10 +305,10 @@ def test_a_project_with_no_imports_lines_and_no_modules_is_unaffected(store, pro
         "layer": "S", "title": "b", "derives_from": ["A-01"],
         "body": "writes `dark/x.py`; imports `Index` (S-01)"})
     assert status == 200 and payload["admitted"] is True
-    kinds = {f["kind"] for f in payload["gates"]["findings"]}
+    kinds = {f["kind"] for f in payload["gates_delta"]["added"]}
     assert not kinds & {BAD_IMPORT, NO_IMPORTS_LINE, BAD_MODULE_IMPORT,
                         SPLIT_OWNERSHIP, UNDECLARED_PATH, TWO_SUCCESSORS}
-    assert payload["gates"]["sound"] is True
+    assert payload["gates_delta"]["sound"] is True
 
 
 def test_split_ownership_is_reported_but_leaves_the_graph_sound(store, prompts):
