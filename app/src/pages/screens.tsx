@@ -16,7 +16,7 @@ import { FileTree, countFiles, flags, type FileRow, type Folder } from "@/compon
 import { WaveTimeline } from "@/components/ui/wave-timeline"
 import { RunProgress } from "@/components/ui/run-progress"
 import { phaseOf, useRun, watchRun } from "@/lib/run"
-import { entry, getStore, refresh, reviewLayer, selectProject, useStore, watchEmission, write, type Posted, type ProjectData, type Reviewed } from "@/lib/api"
+import { entry, getStore, refresh, reviewLayer, selectProject, stored, useStore, watchEmission, write, type Posted, type ProjectData, type Reviewed } from "@/lib/api"
 import * as M from "@/lib/model"
 
 // The seven views of the approved design, drawn from the unit's own routes (lib/api). Block names match the
@@ -629,11 +629,26 @@ function Ship() {
   const horizon: M.Horizon = horizonKey === "shipped" ? { mode: "shipped" } : horizonKey === "one" ? { mode: "one", unit: one || cutUnits[0]?.key || "" } : { mode: "more", waves: Number(horizonKey.slice(1)) }
   const pf = M.preflight(d, horizon)
   const shipOff = running ? undefined : off ?? (!ready.token ? "No GitHub token set" : !ready.repo ? "Ship · set a repository first" : !ready.cut ? "Ship · take the first cut" : !ready.sound ? "Ship · the graph is unsound" : !ready.fresh ? "Ship · take the new cut first" : !pf.create ? "Ship · nothing to create" : undefined)
-  const said = async (r: Promise<Posted>, ok: (x: any) => string, done?: () => void) => {
+  // Says it landed from the write's own answer and shows the stored value at once; the refresh that confirms it runs
+  // behind (11-22). A reply that failed may still have landed -- a slow node answers a proxy timeout after writing --
+  // so `landed` re-reads and says so rather than calling a stored value refused.
+  const said = async (r: Promise<Posted>, ok: (x: any) => string, done?: () => void,
+                      apply?: (x: any) => Partial<ProjectData>, landed?: (d: ProjectData) => boolean) => {
+    setFlash({ ok: true, text: "Saving…" })
     const res = await r
-    // Re-read before saying it landed: the next press (pickup sends the labels too) must see what was stored.
-    if (res.ok) { done?.(); await refresh() }
-    setFlash(res.ok ? { ok: true, text: ok(res.payload ?? {}) } : { ok: false, text: res.message })
+    if (res.ok) {
+      done?.()
+      if (apply) stored(apply(res.payload ?? {}))
+      setFlash({ ok: true, text: ok(res.payload ?? {}) })
+      void refresh()
+      return
+    }
+    if (landed) {
+      await refresh()
+      const now = getStore().data
+      if (now && landed(now)) { done?.(); setFlash({ ok: true, text: "Saved (the reply timed out, but it is stored)." }); return }
+    }
+    setFlash({ ok: false, text: res.message })
   }
   const doCut = async () => {
     setCut("pending")
@@ -659,11 +674,11 @@ function Ship() {
     <>
       <div className="grid grid-cols-[max-content_minmax(0,1fr)_max-content] items-center gap-x-3 gap-y-2 text-sm max-sm:hidden">
         <Label htmlFor="ship-repo">Repo</Label><Input id="ship-repo" value={repo ?? d.repo ?? ""} placeholder="owner/name" onChange={e => setRepo(e.target.value)} autoCapitalize="none" autoCorrect="off" />
-        <Button variant="outline" size="sm" disabled={repo === null || !!off} onClick={() => said(write.setRepo(p, repo!.trim() || null), x => x.repo ? `Repository set to ${x.repo}.` : "Repository cleared.", () => setRepo(null))}>Save</Button>
+        <Button variant="outline" size="sm" disabled={repo === null || !!off} onClick={() => { const want = repo!.trim() || null; void said(write.setRepo(p, want), x => x.repo ? `Repository set to ${x.repo}.` : "Repository cleared.", () => setRepo(null), x => ({ repo: x.repo ?? null }), now => (now.repo ?? null) === want) }}>Save</Button>
         <Label htmlFor="ship-labels">Labels</Label><Input id="ship-labels" value={labels ?? d.labels.join(", ")} placeholder="team:core, area:spec" onChange={e => setLabels(e.target.value)} />
-        <Button variant="outline" size="sm" disabled={labels === null || !!off} onClick={() => said(write.setLabels(p, split(labels!)), x => (x.labels ?? []).length ? `Every issue will carry ${x.labels.join(", ")}.` : "No labels beyond the per-unit ones.", () => setLabels(null))}>Save</Button>
+        <Button variant="outline" size="sm" disabled={labels === null || !!off} onClick={() => { const want = split(labels!); void said(write.setLabels(p, want), x => (x.labels ?? []).length ? `Every issue will carry ${x.labels.join(", ")}.` : "No labels beyond the per-unit ones.", () => setLabels(null), x => ({ labels: x.labels ?? [], pickup: x.pickup ?? [] }), now => now.labels.join("\n") === want.join("\n")) }}>Save</Button>
         <Label htmlFor="ship-pickup">Pickup labels</Label><Input id="ship-pickup" value={pickup ?? d.pickup.join(", ")} placeholder="labels the consumer adds on pickup" onChange={e => setPickup(e.target.value)} />
-        <Button variant="outline" size="sm" disabled={pickup === null || !!off} onClick={() => said(write.setLabels(p, d.labels, split(pickup!)), x => (x.pickup ?? []).length ? `Picked up means labelled ${x.pickup.join(" or ")}.` : "No pickup labels: nothing already out will be edited.", () => setPickup(null))}>Save</Button>
+        <Button variant="outline" size="sm" disabled={pickup === null || !!off} onClick={() => { const want = split(pickup!); void said(write.setLabels(p, getStore().data?.labels ?? d.labels, want), x => (x.pickup ?? []).length ? `Picked up means labelled ${x.pickup.join(" or ")}.` : "No pickup labels: nothing already out will be edited.", () => setPickup(null), x => ({ labels: x.labels ?? [], pickup: x.pickup ?? [] }), now => now.pickup.join("\n") === want.join("\n")) }}>Save</Button>
         <Label htmlFor="ship-horizon">Horizon</Label>
         <NativeSelect id="ship-horizon" size="sm" value={horizonKey} onChange={e => setHz(e.target.value)} className="w-full">{HORIZONS.map(([k, n]) => <NativeSelectOption key={k} value={k}>{n}</NativeSelectOption>)}</NativeSelect>
         <span />
@@ -672,7 +687,7 @@ function Ship() {
           <NativeSelect id="ship-unit" size="sm" value={horizon.unit} onChange={e => setOne(e.target.value)} className="w-full">{cutUnits.map(u => <NativeSelectOption key={u.key} value={u.key}>{M.unitLabel(u, u.key)}</NativeSelectOption>)}</NativeSelect>
           <span />
         </>}
-        <span className="col-span-3 flex items-center gap-2"><Checkbox id="ship-delegate" checked={d.delegation} disabled={!!off} onCheckedChange={v => said(write.setDelegation(p, v === true), x => x.delegation?.enabled ? "Ship delegated: agents may ship S/T repairs of units already out." : "Delegation revoked: only this button ships.")} /><Label htmlFor="ship-delegate">Delegate to agents (S/T repairs of shipped units, every gate green)</Label></span>
+        <span className="col-span-3 flex items-center gap-2"><Checkbox id="ship-delegate" checked={d.delegation} disabled={!!off} onCheckedChange={v => { const want = v === true; void said(write.setDelegation(p, want), x => x.delegation?.enabled ? "Ship delegated: agents may ship S/T repairs of units already out." : "Delegation revoked: only this button ships.", undefined, x => ({ delegation: !!x.delegation?.enabled }), now => now.delegation === want) }} /><Label htmlFor="ship-delegate">Delegate to agents (S/T repairs of shipped units, every gate green)</Label></span>
       </div>
       <p className="m-0 text-sm text-muted-foreground sm:hidden">{d.repo ?? "no repository"} · {HORIZONS.find(([k]) => k === horizonKey)?.[1]}</p>
       <Flash flash={flash} />

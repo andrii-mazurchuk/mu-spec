@@ -37,6 +37,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
+from mu_spec.storage import memo_file
 from mu_spec.identifiers import merge_ids
 
 ADDITIVE = "additive"
@@ -156,13 +157,19 @@ class IssueLog:
         self._path = Path(path)
 
     def _read(self) -> list[Issue]:
-        if not self._path.exists():
+        # Parsed once per write, not per call (storage.memo_file); a copy,
+        # because callers filter what this returns.
+        return list(memo_file(self._path, self._parse))
+
+    @staticmethod
+    def _parse(path: Path) -> list[Issue]:
+        if not path.exists():
             return []
         # Append-only: closing is a new line for the same id, and the last
         # line for an id is its current state. The earlier lines are the
         # history -- what it said while open, and who closed it when.
         latest: dict[str, Issue] = {}
-        for line in self._path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 issue = Issue.from_json(json.loads(line))
                 latest[issue.id] = issue

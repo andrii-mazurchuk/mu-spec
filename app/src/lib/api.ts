@@ -153,15 +153,32 @@ const subs = new Set<() => void>()
 const set = (patch: Partial<Store>) => { store = { ...store, ...patch }; subs.forEach(f => f()) }
 export const useStore = () => useSyncExternalStore(f => { subs.add(f); return () => { subs.delete(f) } }, () => store)
 export const getStore = () => store
+/** Put what a write reported as stored on screen at once, ahead of the refresh that confirms it (11-22): the next
+ *  press must see it, and a full refresh on a large project took seconds. */
+export function stored(fields: Partial<ProjectData>) {
+  if (store.data) set({ data: { ...store.data, ...fields } })
+}
 
 const LAST = "mu-spec.project"
 const remembered = () => { try { return localStorage.getItem(LAST) } catch { return null } }
 const remember = (p: string) => { try { localStorage.setItem(LAST, p) } catch { /* storage is a convenience */ } }
 
 let inFlight = 0
+let running: Promise<void> | null = null, queued: Promise<void> | null = null
 /** Re-read the project list and the current project. A refresh keeps what is on screen until new data lands; an
- *  unchanged answer keeps the same objects, so nothing downstream recomputes (the spine layout above all). */
-export async function refresh(project = store.project) {
+ *  unchanged answer keeps the same objects, so nothing downstream recomputes (the spine layout above all).
+ *  Never two at once (11-22): a refresh is 16 requests, and stacked ones kept the node busy past its proxy's 5s.
+ *  Asked for while one runs, it waits for that one and then runs once more, so a write is always read back. */
+export function refresh(project = store.project): Promise<void> {
+  if (running) {
+    queued ??= running.then(() => { queued = null; return refresh(project) })
+    return queued
+  }
+  running = load(project).finally(() => { running = null })
+  return running
+}
+
+async function load(project: string | null) {
   const mine = ++inFlight
   set({ loading: true })
   try {

@@ -46,6 +46,7 @@ from mu_spec.body import strip_provenance
 from mu_spec.github import GitHubError
 from mu_spec.render import BODY_LIMIT, LABEL_NAMESPACE, render
 from mu_spec.identifiers import ALL_LAYERS, LEGACY_SEPARATOR, SEPARATOR, SEPARATOR_CLASS
+from mu_spec.storage import memo, stamp
 from mu_spec.units import TEST_SUFFIX, anchor_of, canonical_key, is_test_key
 
 
@@ -139,6 +140,11 @@ class EmissionError(ValueError):
 
 
 def read_log(path: Path) -> tuple[tuple[Emission, ...], tuple[Rollback, ...]]:
+    """Parsed once per write of the log (storage.memo_file)."""
+    return memo(("emission-log", str(path)), stamp(Path(path)), lambda: _read_log(path))
+
+
+def _read_log(path: Path) -> tuple[tuple[Emission, ...], tuple[Rollback, ...]]:
     """Both kinds, in one pass. Strict about both: a line that cannot be read
     is a hard error for the reason `EmissionError` gives."""
     emissions = read_emissions(path)
@@ -172,6 +178,10 @@ def read_log(path: Path) -> tuple[tuple[Emission, ...], tuple[Rollback, ...]]:
 
 
 def read_emissions(path: Path) -> tuple[Emission, ...]:
+    return memo(("emissions", str(path)), stamp(Path(path)), lambda: _read_emissions(path))
+
+
+def _read_emissions(path: Path) -> tuple[Emission, ...]:
     if not Path(path).exists():
         return ()
     out: list[Emission] = []

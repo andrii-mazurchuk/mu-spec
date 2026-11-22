@@ -33,6 +33,8 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
+from mu_spec.storage import memo_file
+
 # The event vocabulary. Closed on purpose: an analytical unit comparing
 # projects needs the same words to mean the same thing in each, and a free
 # string field would drift into a hundred near-synonyms within a month.
@@ -143,11 +145,16 @@ class Lifecycle:
         self._path = Path(path)
 
     def _read(self) -> list[Event]:
-        if not self._path.exists():
+        # Parsed once per write, not per call (storage.memo_file).
+        return list(memo_file(self._path, self._parse))
+
+    @staticmethod
+    def _parse(path: Path) -> list[Event]:
+        if not path.exists():
             return []
         return [
             Event.from_json(json.loads(line))
-            for line in self._path.read_text(encoding="utf-8").splitlines()
+            for line in path.read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
 
