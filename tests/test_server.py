@@ -1829,6 +1829,9 @@ def test_every_route_an_agent_could_call_is_declared(store, prompts):
         # configured before anything ships is the use to encourage.
         "set_repo": None,
         "get_emission": "get_emission",
+        # Andrey 11-22: the page's live token and repo check before a Ship.
+        # Offered as a tool: an agent about to auto_ship has the same question.
+        "check_ship_access": "check_ship_access",
         # The one operation here that cannot be undone from inside this unit.
         # Watching it is offered; starting it is not.
         "emit_tickets": None,

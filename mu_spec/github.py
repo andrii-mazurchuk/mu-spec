@@ -224,6 +224,14 @@ class GitHub:
             }
         return self._identity
 
+    def verify_token(self) -> dict:
+        """Who the token authenticates as, asked NOW, never from the cache
+        `whoami` keeps: a pre-Ship check has to fail on a token revoked after
+        the process started (11-22). Raises GitHubError, 401 for a bad token."""
+        raw = self._get("/user")
+        self._identity = {"login": str(raw.get("login") or ""), "type": str(raw.get("type") or "")}
+        return self._identity
+
     def can_label(self, repo: str) -> "bool | None":
         """Whether this token may set labels on a new issue: push access, as
         the repository reports it for the token (M30). None when the response
