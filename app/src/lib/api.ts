@@ -246,3 +246,9 @@ export async function reviewLayer(project: string, layer: string): Promise<Revie
 }
 
 export const watchEmission = (project: string) => () => get<ShipState>(`projects/${enc(project)}/emit`)
+
+/** Asked before every Ship (11-22): is the token live, and can it write to this repo? GitHub is asked now. */
+export type ShipCheck = { ok: boolean; reason: string; repo: string | null; identity: { login: string } | null; push: boolean | null }
+export const checkShip = (project: string) =>
+  get<ShipCheck>(`projects/${enc(project)}/emit/check`).catch((e: Error): ShipCheck =>
+    ({ ok: false, reason: `the check could not be made (${e.message})`, repo: null, identity: null, push: null }))

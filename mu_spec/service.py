@@ -2474,6 +2474,48 @@ def record_ship_finish(
                   **counts, **outcome)
 
 
+def check_ship_access(store: ProjectStore, project: str, client=None) -> dict:
+    """Before a Ship: is the token live, and can it write to this project's
+    repository? Asked of GitHub now (Andrey, 11-22). `token` in get_emission
+    only says one is set, and a revoked or read-only one failed mid-run, with
+    some issues already created.
+
+    Read-only, and never refuses anything itself: the page asks before a
+    press, and a person decides. Write access is the bar because every issue
+    carries labels, and setting labels needs push. Unreachable GitHub is a
+    failed check, never an exception."""
+    repo = store.load_manifest(project).repo
+    out = {"project": project, "repo": repo, "token": bool(os.environ.get(TOKEN_ENV, "").strip()),
+           "identity": None, "push": None, "ok": False, "reason": ""}
+    if not out["token"]:
+        return {**out, "reason": f"No GitHub token is set ({TOKEN_ENV} in the unit's environment)."}
+    if not repo:
+        return {**out, "reason": "No repository is set for this project."}
+    if client is None:
+        return {**out, "reason": "No GitHub client is available to check the token."}
+    try:
+        out["identity"] = client.verify_token()
+    except github.GitHubError as exc:
+        why = ("GitHub does not accept the token (401): it is expired, revoked or mistyped."
+               if exc.status == 401 else f"GitHub could not confirm the token: {exc} ({exc.status}).")
+        return {**out, "reason": why}
+    except Exception as exc:  # noqa: BLE001 -- degrade, never raise, per the standard
+        return {**out, "reason": f"Could not reach GitHub to check the token: {exc}"}
+    who = out["identity"].get("login") or "the token's account"
+    try:
+        out["push"] = client.can_label(repo)
+    except github.GitHubError as exc:
+        why = (f"{who} cannot see {repo}: it does not exist or the token has no access to it."
+               if exc.status == 404 else f"GitHub refused to show {repo} to {who}: {exc} ({exc.status}).")
+        return {**out, "reason": why}
+    except Exception as exc:  # noqa: BLE001
+        return {**out, "reason": f"Could not reach GitHub to check {repo}: {exc}"}
+    if out["push"] is False:
+        return {**out, "reason": f"{who} can read {repo} but not write to it; issues carry labels, which need write access."}
+    note = "" if out["push"] else f"GitHub did not report {who}'s permissions on {repo}; the token is live."
+    return {**out, "ok": True, "reason": note}
+
+
 def emission_identity(token: str, client=None) -> dict | None:
     """Who the issues will be authored by, or None if it cannot be determined.
 

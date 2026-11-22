@@ -16,7 +16,7 @@ import { FileTree, countFiles, flags, type FileRow, type Folder } from "@/compon
 import { WaveTimeline } from "@/components/ui/wave-timeline"
 import { RunProgress } from "@/components/ui/run-progress"
 import { phaseOf, useRun, watchRun } from "@/lib/run"
-import { entry, getStore, refresh, reviewLayer, selectProject, stored, useStore, watchEmission, write, type Posted, type ProjectData, type Reviewed } from "@/lib/api"
+import { checkShip, entry, getStore, refresh, reviewLayer, selectProject, stored, useStore, watchEmission, write, type Posted, type ProjectData, type Reviewed, type ShipCheck } from "@/lib/api"
 import * as M from "@/lib/model"
 
 // The seven views of the approved design, drawn from the unit's own routes (lib/api). Block names match the
@@ -657,6 +657,16 @@ function Ship() {
     if (r.ok) await refresh()
     setCutFlash(r.ok ? { ok: true, text: cutSaid(r) } : { ok: false, text: r.message })
   }
+  // Ship asks GitHub first (11-22): a token that is set can still be revoked, expired or read-only on this repo, and
+  // that used to surface mid-run with some issues already created. The confirm step only opens on a passing check.
+  const [checking, setChecking] = useState(false), [checked, setChecked] = useState<ShipCheck | null>(null)
+  const verifyShip = async () => {
+    setChecking(true); setChecked(null); setFlash(null)
+    const c = await checkShip(p)
+    setChecking(false); setChecked(c)
+    if (c.ok) setShip("confirm")
+    else setFlash({ ok: false, text: `Not shipped: ${c.reason}` })
+  }
   const doShip = async () => {
     setShip("pending")
     const body = horizon.mode === "one" ? { unit: horizon.unit } : { waves: horizon.mode === "shipped" ? "shipped" as const : horizon.waves }
@@ -706,8 +716,9 @@ function Ship() {
         {d.gates && !d.gates.sound && <span className="text-muted-foreground">The graph is unsound: every unit is refused while that holds.</span>}
       </div></LoadingVeil>
       <div className="max-sm:hidden">
-        <RunButton kind="ship" phase={running ? "pending" : ship} count={pf.create} disabledReason={shipOff}
-          onPress={() => setShip("confirm")} onCancel={() => setShip("idle")} onConfirm={doShip} />
+        {ship === "confirm" && checked?.ok && <p className="m-0 mb-2 text-sm text-foreground">Checked just now: the token is live as <b>{checked.identity?.login ?? "unknown"}</b> and can write to <b>{checked.repo}</b>.{checked.reason ? ` ${checked.reason}` : ""}</p>}
+        <RunButton kind="ship" phase={running ? "pending" : ship} count={pf.create} disabledReason={checking ? "Checking the token with GitHub…" : shipOff}
+          onPress={verifyShip} onCancel={() => { setShip("idle"); setChecked(null) }} onConfirm={() => { setChecked(null); void doShip() }} />
       </div>
     </>
   )

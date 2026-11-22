@@ -927,6 +927,22 @@ def _tools() -> list[dict[str, Any]]:
             ("project",),
         ),
         tool(
+            "check_ship_access",
+            "Ask GitHub, now, whether this unit's token is live and can write "
+            "to the project's repository -- before a Ship or an auto_ship. "
+            "`ok` true means both; otherwise `reason` says which failed: no "
+            "token, no repo, a token GitHub rejects (expired, revoked, "
+            "mistyped), a repo the token cannot see, or read-only access "
+            "(issues carry labels, which need write access). Also `identity` "
+            "(the account issues will be authored by) and `push`. Read-only: "
+            "it changes nothing and refuses nothing. The token is never "
+            "returned.",
+            "GET",
+            "/projects/{project}/emit/check",
+            {"project": s},
+            ("project",),
+        ),
+        tool(
             "get_delegation",
             "Whether a person has delegated Ship for this project to agents: "
             "`delegation.enabled`, with who granted or revoked it (`actor`), "
@@ -1408,6 +1424,7 @@ _ROUTES: list[tuple[str, "re.Pattern[str]", str]] = [
     ("POST", re.compile(rf"^/projects/{_P}/emit$"), "emit_tickets"),
     ("POST", re.compile(rf"^/projects/{_P}/emit/rollback$"), "rollback_tickets"),
     ("GET", re.compile(rf"^/projects/{_P}/emit$"), "get_emission"),
+    ("GET", re.compile(rf"^/projects/{_P}/emit/check$"), "check_ship_access"),
     # Delegated Ship (M33, D2). The grant is a person's and is withheld from
     # the tool manifest; reading it and using it are offered to an agent.
     ("POST", re.compile(rf"^/projects/{_P}/delegation$"), "set_delegation"),
@@ -1924,6 +1941,10 @@ def _handle(
             return 202, JSON, json.dumps(
                 {"project": project, "run_id": run.id, "started": True}
             )
+
+        if name == "check_ship_access":
+            return 200, JSON, json.dumps(
+                service.check_ship_access(store, project, client=identity_client))
 
         if name == "get_emission":
             # The injected client answers the identity lookup too, so the
