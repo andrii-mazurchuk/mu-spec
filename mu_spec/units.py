@@ -55,7 +55,7 @@ from mu_spec.graph import Graph
 from mu_spec.identifiers import (
     SPEC, TEST, Identifier, InvalidIdentifier, parse, sort_key,
 )
-from mu_spec.storage import Manifest
+from mu_spec.storage import Manifest, memo_file
 from mu_spec.waves import Schedule, schedule_edges
 
 # What marks a test unit's key apart from its implementation unit's. Both are
@@ -832,6 +832,11 @@ def _unit_from_body(key: str, body: dict) -> Unit:
 
 
 def read_cuts(path: Path) -> tuple[Cut, ...]:
+    """Every cut, parsed once per write of the log (storage.memo_file)."""
+    return memo_file(path, _read_cuts)
+
+
+def _read_cuts(path: Path) -> tuple[Cut, ...]:
     """Every cut, oldest first, with carried-forward units resolved.
 
     One forward pass with a rolling table of bodies. A cut lists every key

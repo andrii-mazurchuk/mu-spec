@@ -37,6 +37,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
+from mu_spec.storage import memo_file
 from mu_spec.identifiers import BEHAVIOUR, INTENT, TEST, merge_ids
 
 INBOX_FILE = "inbox.jsonl"
@@ -174,13 +175,19 @@ class Inbox:
         self._path = Path(path)
 
     def _read(self) -> list[Message]:
-        if not self._path.exists():
+        # Parsed once per write, not per call (storage.memo_file); a copy,
+        # because callers filter what this returns.
+        return list(memo_file(self._path, self._parse))
+
+    @staticmethod
+    def _parse(path: Path) -> list[Message]:
+        if not path.exists():
             return []
         # Append-only: a change of status is a new line for the same id, and
         # the last line for an id is its current state. The earlier lines are
         # the history -- what it said before, and who resolved it when.
         latest: dict[str, Message] = {}
-        for line in self._path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 message = Message.from_json(json.loads(line))
                 latest[message.id] = message

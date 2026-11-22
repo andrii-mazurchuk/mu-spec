@@ -25,7 +25,9 @@ import hashlib
 import json
 import os
 import tempfile
+import threading
 import time
+import weakref
 from pathlib import Path
 from typing import Any, Callable
 
@@ -142,7 +144,34 @@ def _entry_view(entry: Entry, full: bool) -> dict[str, Any]:
     return view
 
 
+# Computed once per graph object (11-22). store.load_graph hands back the same
+# Graph until a project file changes, so the 16 requests of one dashboard
+# refresh share one gate run instead of each doing its own. A graph built for
+# a prospective amendment is a new object and is computed fresh; entries drop
+# out when their graph is collected.
+_BY_GRAPH: "weakref.WeakKeyDictionary[Graph, dict]" = weakref.WeakKeyDictionary()
+
+
+_PER_GRAPH_LOCK = threading.RLock()
+
+
+def _per_graph(graph: Graph, key, compute):
+    # ponytail: one lock for every graph, so two projects' first gate runs
+    # queue; fine while the GIL serialises that work anyway.
+    with _PER_GRAPH_LOCK:
+        slot = _BY_GRAPH.setdefault(graph, {})
+        if key not in slot:
+            slot[key] = compute()
+        return slot[key]
+
+
 def _gate_report(graph: Graph, manifest: Manifest) -> dict[str, Any]:
+    # A shallow copy: callers build new lists rather than edit these.
+    return dict(_per_graph(graph, ("gates", manifest.to_json()),
+                           lambda: _compute_gate_report(graph, manifest)))
+
+
+def _compute_gate_report(graph: Graph, manifest: Manifest) -> dict[str, Any]:
     """Two different questions, reported separately because they have
     different consequences.
 
@@ -1599,8 +1628,10 @@ def _lineage(store: ProjectStore, project: str) -> bool:
 
 
 def _projection(store: ProjectStore, project: str):
-    return units.project(store.load_manifest(project), store.load_graph(project),
-                         _lineage(store, project))
+    manifest, graph, lineage = (store.load_manifest(project), store.load_graph(project),
+                                _lineage(store, project))
+    return _per_graph(graph, ("projection", manifest.to_json(), lineage),
+                      lambda: units.project(manifest, graph, lineage))
 
 
 def _marks(graph: Graph) -> dict[str, int]:

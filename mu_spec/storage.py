@@ -103,6 +103,55 @@ NOT_FORKED = (UNITS_FILE, EMISSIONS_FILE, IDEMPOTENCY_FILE, MANIFEST_FILE, PENDI
 # Exactly what a route's project segment accepts, so a fork is always reachable.
 _PROJECT_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 
+
+# -- reads reused until a file changes (11-22) --------------------------------
+#
+# One dashboard refresh is 16 parallel requests, and each one parsed the same
+# files and rebuilt the same graph: 9.4s for DARK through the node, past the
+# proxy's 5s. A parse is now kept until the file's size or mtime moves. Every
+# log and entry file here is append-only, so a write always changes its size.
+_MEMO: dict = {}
+_MEMO_LOCK = threading.Lock()
+_MEMO_GATES: dict = {}
+
+
+def stamp(path: Path) -> tuple[int, int] | None:
+    """What changes whenever a file is written: (mtime_ns, size). None if absent."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def memo(key, mark, compute):
+    """`compute()`, reused while `mark` is unchanged. One slot per key.
+    ponytail: unbounded in keys, one per file and project; fine at tens of
+    projects, add an LRU if forks ever number in the thousands."""
+    with _MEMO_LOCK:
+        hit = _MEMO.get(key)
+        if hit is not None and hit[0] == mark:
+            return hit[1]
+        # One computation per key at a time: right after a write, a whole
+        # refresh misses at once, and each request rebuilding the same graph
+        # is the cost this exists to remove.
+        gate = _MEMO_GATES.setdefault(key, threading.RLock())
+    with gate:
+        with _MEMO_LOCK:
+            hit = _MEMO.get(key)
+        if hit is not None and hit[0] == mark:
+            return hit[1]
+        value = compute()
+        with _MEMO_LOCK:
+            _MEMO[key] = (mark, value)
+        return value
+
+
+def memo_file(path: Path, parse):
+    """`parse(path)`, reused until the file is written."""
+    return memo(("file", str(path)), stamp(path), lambda: parse(path))
+
+
 # Every slice is a plain slice. The cross-cutting type was removed 10-24 (D6);
 # a manifest still saying "cross_cutting" loads, and the value is carried
 # through untouched and read by nothing -- stored data is never rewritten.
@@ -667,7 +716,8 @@ class ProjectStore:
     def _read_file(self, path: Path) -> list[Entry]:
         if not path.exists():
             return []
-        return parse_entries(path.read_text(encoding="utf-8"))
+        # A copy: load_all extends what this returns.
+        return list(memo_file(path, lambda p: parse_entries(p.read_text(encoding="utf-8"))))
 
     def append(
         self, project: str, entries: list[Entry], slice_name: str | None = None
@@ -792,7 +842,16 @@ class ProjectStore:
         return entries
 
     def load_graph(self, project: str) -> Graph:
-        return Graph(self.load_all(project))
+        """The same Graph object while no file in the project changes, so what
+        is computed from it (gates, the projection) can be reused by identity."""
+        return memo(("graph", str(self._root), project), self.fingerprint(project),
+                    lambda: Graph(self.load_all(project)))
+
+    def fingerprint(self, project: str) -> tuple:
+        """Every file in the project directory with its stamp. Moves on any write."""
+        path = self._project_dir(project)
+        return tuple(sorted((str(f.relative_to(path)), stamp(f))
+                            for f in path.rglob("*") if f.is_file()))
 
     def scratch(self, project: str, root: Path) -> "ProjectStore":
         """A copy of one project under `root`, as a store of its own: what a
