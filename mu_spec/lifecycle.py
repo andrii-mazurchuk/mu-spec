@@ -154,7 +154,7 @@ class Lifecycle:
             return []
         return [
             Event.from_json(json.loads(line))
-            for line in path.read_text(encoding="utf-8").splitlines()
+            for line in path.read_text(encoding="utf-8").split("\n")
             if line.strip()
         ]
 

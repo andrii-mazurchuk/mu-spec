@@ -152,7 +152,7 @@ def _read_log(path: Path) -> tuple[tuple[Emission, ...], tuple[Rollback, ...]]:
     if not Path(path).exists():
         return emissions, ()
     for number, line in enumerate(
-        Path(path).read_text(encoding="utf-8").splitlines(), start=1
+        Path(path).read_text(encoding="utf-8").split("\n"), start=1
     ):
         if not line.strip():
             continue
@@ -186,7 +186,7 @@ def _read_emissions(path: Path) -> tuple[Emission, ...]:
         return ()
     out: list[Emission] = []
     for number, line in enumerate(
-        Path(path).read_text(encoding="utf-8").splitlines(), start=1
+        Path(path).read_text(encoding="utf-8").split("\n"), start=1
     ):
         if not line.strip():
             continue
