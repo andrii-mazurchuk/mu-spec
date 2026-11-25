@@ -230,7 +230,7 @@ def parse_entries(text: str) -> list[Entry]:
     entry means the graph comes back missing an edge.
     """
     entries: list[Entry] = []
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(text.split("\n"), start=1):
         if not line.strip():
             continue
         where = f"line {number}"
@@ -870,7 +870,7 @@ class ProjectStore:
         if not path.exists():
             return None
         found = None
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 row = json.loads(line)
                 if row.get("key") == key:

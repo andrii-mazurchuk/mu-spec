@@ -169,7 +169,7 @@ class IssueLog:
         # line for an id is its current state. The earlier lines are the
         # history -- what it said while open, and who closed it when.
         latest: dict[str, Issue] = {}
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 issue = Issue.from_json(json.loads(line))
                 latest[issue.id] = issue

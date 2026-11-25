@@ -187,7 +187,7 @@ class Inbox:
         # the last line for an id is its current state. The earlier lines are
         # the history -- what it said before, and who resolved it when.
         latest: dict[str, Message] = {}
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 message = Message.from_json(json.loads(line))
                 latest[message.id] = message
