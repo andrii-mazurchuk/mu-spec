@@ -147,6 +147,17 @@ def memo(key, mark, compute):
         return value
 
 
+def _atomic_write(path: Path, text: str, encoding: str = "utf-8") -> None:
+    """Write a whole file so a reader sees the old content or the new, never
+    a prefix. Reads take no lock, and `write_text` truncates first: a read
+    landing mid-write parsed half a line and 400'd (11-26, project mu-spec).
+    os.replace is atomic on the node (Linux); on Windows it can refuse while a
+    reader holds the file, which is a failed write, never a torn one."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding=encoding)
+    os.replace(tmp, path)
+
+
 def memo_file(path: Path, parse):
     """`parse(path)`, reused until the file is written."""
     return memo(("file", str(path)), stamp(path), lambda: parse(path))
@@ -511,8 +522,8 @@ class ProjectStore:
             raise FileExistsError(f"project {project!r} already exists")
         for sub in (*LAYER_DIRS.values(), "history"):
             (path / sub).mkdir(parents=True, exist_ok=True)
-        (path / INTENT_FILE).write_text("", encoding="utf-8")
-        (path / TESTS_FILE).write_text("", encoding="utf-8")
+        _atomic_write((path / INTENT_FILE), "", encoding="utf-8")
+        _atomic_write((path / TESTS_FILE), "", encoding="utf-8")
         self._write_manifest(path, Manifest(project=project))
 
     def fork_project(self, source: str, name: str) -> None:
@@ -558,11 +569,11 @@ class ProjectStore:
             journal = json.loads(pending.read_text(encoding="utf-8"))
             on_disk = {e.id for e in self.load_all(project)}
             if all(parse(i) in on_disk for i in journal["ids"]):
-                (path / MANIFEST_FILE).write_text(journal["manifest"], encoding="utf-8")
+                _atomic_write((path / MANIFEST_FILE), journal["manifest"], encoding="utf-8")
             pending.unlink()
 
     def _write_manifest(self, path: Path, manifest: Manifest) -> None:
-        (path / MANIFEST_FILE).write_text(manifest.to_json(), encoding="utf-8")
+        _atomic_write((path / MANIFEST_FILE), manifest.to_json(), encoding="utf-8")
 
     def save_manifest(self, project: str, manifest: Manifest) -> None:
         self._write_manifest(self._project_dir(project), manifest)
@@ -774,13 +785,13 @@ class ProjectStore:
 
             project_dir = self._project_dir(project)
             pending = project_dir / PENDING_FILE
-            pending.write_text(json.dumps({
+            _atomic_write(pending, json.dumps({
                 "ids": [str(e.id) for e in entries],
                 "manifest": manifest.to_json(),
             }), encoding="utf-8")
             for path, rows in merged.items():
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(render_entries(rows), encoding="utf-8")
+                _atomic_write(path, render_entries(rows), encoding="utf-8")
             self._write_manifest(project_dir, manifest)
             pending.unlink()
             return repointed
@@ -823,11 +834,11 @@ class ProjectStore:
             existing = self._read_file(target)
             have = {e.id for e in existing}
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(
+            _atomic_write(target,
                 render_entries(existing + [e for e in entries if e.id not in have]),
                 encoding="utf-8",
             )
-        path.write_text(render_entries(staying), encoding="utf-8")
+        _atomic_write(path, render_entries(staying), encoding="utf-8")
         return [e.id for group in moving.values() for e in group]
 
     def load_all(self, project: str) -> list[Entry]:
@@ -975,7 +986,7 @@ class ProjectStore:
                 placed = manifest.slices[source].members | moving
                 held = self._file_for(project, layer, None)
                 if held.exists():
-                    held.write_text(render_entries(
+                    _atomic_write(held, render_entries(
                         [e for e in self._read_file(held) if e.id not in placed]
                     ), encoding="utf-8")
             for name in (source, target):
@@ -987,4 +998,4 @@ class ProjectStore:
                 path = self._file_for(project, layer, name)
                 if members or path.exists():
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text(render_entries(members), encoding="utf-8")
+                    _atomic_write(path, render_entries(members), encoding="utf-8")
