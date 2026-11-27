@@ -849,7 +849,7 @@ def _tools() -> list[dict[str, Any]]:
             "module implements, once the project declares modules -- it is "
             "in no work unit, so no ticket carries it). Plus "
             "`undeclared_test_path` (a test body names a file under a "
-            "declared module's top directory that no module declares, so "
+            "declared test module's top directory that no module declares, so "
             "the test unit cannot create it; a directory counts as declared "
             "when a declared module lives under it) -- reported here, and "
             "only refused by auto_ship's `tests_assigned`. `cosmetic` lists "
