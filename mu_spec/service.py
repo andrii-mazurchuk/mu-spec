@@ -24,7 +24,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import tempfile
 import threading
 import time
 import weakref
@@ -81,7 +80,7 @@ from mu_spec import emit as emitting
 from mu_spec import github
 from mu_spec.render import render as render_ticket
 from mu_spec import units
-from mu_spec.storage import Manifest, ProjectStore, Slice
+from mu_spec.storage import Manifest, ProjectStore, Slice, scratch_dir
 from mu_spec.waves import same_wave_edges, schedule
 
 COMMENTS_FILE = "comments.jsonl"
@@ -599,7 +598,7 @@ def preview_amendment(
     stranded entries are re-derived.
     """
     body = {k: v for k, v in body.items() if k not in ("dry_run", "idempotency_key")}
-    with tempfile.TemporaryDirectory() as tmp:
+    with scratch_dir() as tmp:
         scratch = store.scratch(project, Path(tmp) / "after")
         shipped = _shipped(scratch, project)
         # The world before, kept whole so only the units the amendment can
