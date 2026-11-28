@@ -275,11 +275,16 @@ def t_path_gaps(manifest: Manifest, graph: Graph) -> dict[Identifier, list[str]]
     module declares -- DARK's T naming `tests/fixtures/study/*.toml`, which
     no write set could create.
 
-    `undeclared_path`'s rules, with two differences: the roots are every
-    declared module's top directory (a test names fixtures and test files,
-    which `code_roots` leaves out), and a directory (`.../`, a glob's stem)
-    counts as declared when any declared module lives under it."""
-    roots = {p.split("/")[0] for p in manifest.modules if "/" in p}
+    `undeclared_path`'s rules, with two differences: the roots are the top
+    directories of declared *test* modules, and a directory (`.../`, a glob's
+    stem) counts as declared when any declared module lives under it.
+
+    Test roots only (11-28): a test unit writes only test modules, so a path
+    under a code root is never a gap in its write set. A T body places
+    fixtures at module paths inside a tmp copy and carries paths as data
+    (mu-spec's T-65, T-174), and counting those blocked auto_ship."""
+    roots = {p.split("/")[0] for p, ids in manifest.modules.items()
+             if "/" in p and any(i.layer == TEST for i in ids)}
     out: dict[Identifier, list[str]] = {}
     for entry in graph.entries():
         if entry.id.layer != TEST:

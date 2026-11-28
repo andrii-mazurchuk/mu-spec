@@ -73,7 +73,22 @@ def test_a_t_naming_an_undeclared_file_is_reported():
     g = Graph([_e("S-01"), _t("T-01", "Reads `tests/fixtures/run.toml` and `pkg/b.py`.")])
     found = undeclared_test_paths(_manifest(_TEST_MODULES), g)
     assert _ids(found, UNDECLARED_TEST_PATH) == ["T-01"]
-    assert "tests/fixtures/run.toml" in found[0].detail and "pkg/b.py" in found[0].detail
+    assert "tests/fixtures/run.toml" in found[0].detail
+    # Under a code root: no test unit writes there, so it is no gap in one (11-28).
+    assert "pkg/b.py" not in found[0].detail
+
+
+def test_a_code_path_inside_a_test_body_is_data_not_a_gap():
+    """mu-spec's T-65 places a fixture at a module path inside a tmp copy, and
+    T-174 carries a path as a URL value. Both blocked auto_ship (11-27)."""
+    t65 = ("File: tests/test_sweep_source.py, `test_sweep_rules_per_name`\n"
+           "Arrange: a copy of the package source in tmp_path.\n"
+           "   - fail, at pkg/reads/fx.py: one case per FORBIDDEN_EVERYWHERE member")
+    t174 = ('File: tests/test_a.py, `address`\n'
+            'L = initialLocal({find: "needle", file: "pkg/x.py", list: "issues"}).')
+    g = Graph([_e("S-01"), _t("T-01", t65), _t("T-02", t174)])
+    m = _manifest({**_TEST_MODULES, "tests/test_sweep_source.py": "T-01"})
+    assert undeclared_test_paths(m, g) == []
 
 
 def test_a_declared_file_or_a_declared_file_under_a_named_directory_is_not():
