@@ -368,6 +368,8 @@ def _render(payload, repo, cut_seq, extra_labels, batch, existing=frozenset(), r
             cites[(found, own)] = None
 
         def swap(match: "re.Match") -> str:
+            if bodies.quoted(match):
+                return match.group(0)
             old = str(parse_id(match.group(0)))
             new = retired.get(old)
             if not new:

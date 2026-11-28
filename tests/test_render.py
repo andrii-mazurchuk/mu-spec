@@ -549,6 +549,17 @@ def test_a_retired_citation_names_its_live_successor_then_itself():
     assert ("A-02", "A-12", "A-02") in ticket.rewritten
 
 
+def test_a_quoted_id_is_test_data_and_is_never_rewritten():
+    """T-382's literal 'S-1' rendered as 'S-10 (was S-01)', and T-381's bytes
+    {"id": "I-1"} as {"id": "I-28 (was I-01)"}: the ticket changed the test's
+    data (issue #280, 11-28). Wrapped in matching quotes, an id is a value."""
+    body = """assert key('S-09') == 1; write b'{"id": "S-09"}'; cites S-09."""
+    payload = {**IMPL, "entries": [{**IMPL["entries"][0], "body": body}]}
+    ticket = render(payload, retired=RETIRED)
+    assert """assert key('S-09') == 1; write b'{"id": "S-09"}'; cites S-19 (was S-09).""" \
+        in ticket.body
+
+
 def test_keys_title_blockers_and_the_machine_block_are_never_rewritten():
     payload = {**_citing(), "follows": ["S-09-T"], "overlap": ["S-09"],
                "unit": {**IMPL["unit"], "key": "S-09", "anchor": "S-09"}}

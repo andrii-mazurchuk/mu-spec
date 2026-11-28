@@ -33,6 +33,14 @@ _ID = re.compile(
 # An entry id as prose writes it, either spelling. Public for the renderer,
 # which rewrites retired ones; it must find exactly what `id_mentions` finds.
 ID_RE = _ID
+
+
+def quoted(match: "re.Match") -> bool:
+    """The id sits between matching quotes -- `'S-1'`, `"I-1"` -- so it is a
+    value in test data, not a citation (11-28, issue #280). `A-02's` is not."""
+    text, start, end = match.string, match.start(), match.end()
+    return 0 < start and end < len(text) and text[start - 1] in "'\"" \
+        and text[end] == text[start - 1]
 # A directory ending in `/`, or a file with an extension, under at least one
 # directory. A bare `and/or` is neither.
 _PATH = re.compile(
@@ -93,7 +101,7 @@ def parse(body: str, layer: str) -> BodyFacts:
         )
 
     defines = _defines(lines, problems)
-    ids = (_canonical(m.group(0)) for m in _ID.finditer(body))
+    ids = (_canonical(m.group(0)) for m in _ID.finditer(body) if not quoted(m))
     paths = [m.group(0) for m in _PATH.finditer(body)]
     paths += [i.target for i in imports if _MODULE.match(i.target)]
     return BodyFacts(

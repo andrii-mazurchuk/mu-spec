@@ -659,7 +659,7 @@ def _contract_inputs(store: ProjectStore, project: str) -> dict[str, tuple] | No
     for unit in units.project(manifest, graph, _lineage(store, project)).units:
         members = tuple(graph.get(i) for i in unit.entries)
         text = " ".join(f"{e.title} {e.purpose} {e.body}" for e in members if e is not None)
-        cited = {m.group(0) for m in bodies.ID_RE.finditer(text)}
+        cited = {m.group(0) for m in bodies.ID_RE.finditer(text) if not bodies.quoted(m)}
         out[unit.key] = (unit.entries, unit.modules, members,
                          tuple(sorted((c, retired.get(_canonical(c))) for c in cited)))
     return out
