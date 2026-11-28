@@ -28,11 +28,13 @@ be silently misparsed, and the field list is still growing.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
 import re
 import shutil
+import tempfile
 import threading
 from pathlib import Path
 
@@ -150,6 +152,28 @@ def memo(key, mark, compute):
 def memo_file(path: Path, parse):
     """`parse(path)`, reused until the file is written."""
     return memo(("file", str(path)), stamp(path), lambda: parse(path))
+
+
+def forget(prefix: str) -> None:
+    """Drop every cached read whose key names a path under `prefix`."""
+    with _MEMO_LOCK:
+        for key in [k for k in _MEMO if any(
+                isinstance(part, str) and part.startswith(prefix) for part in k)]:
+            del _MEMO[key]
+            _MEMO_GATES.pop(key, None)
+
+
+@contextlib.contextmanager
+def scratch_dir():
+    """A temp dir for scratch stores, and what they cached forgotten with it.
+    Each dry run's copy sits at a fresh path, so its cache keys are never
+    replaced, only added: unforgotten, every preview kept a whole project
+    parsed and the node's process reached 2.6 GB (11-27)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            yield tmp
+        finally:
+            forget(tmp)
 
 
 # Every slice is a plain slice. The cross-cutting type was removed 10-24 (D6);
