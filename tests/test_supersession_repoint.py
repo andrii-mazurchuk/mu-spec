@@ -168,7 +168,7 @@ def test_a_failed_entry_write_rolls_back_on_the_next_load(
     real = Path.write_text
 
     def boom(self, *a, **kw):
-        if self.suffix == ".jsonl":
+        if self.name.endswith((".jsonl", ".jsonl.tmp")):  # writes go via a temp file
             raise OSError("disk went away")
         return real(self, *a, **kw)
 
