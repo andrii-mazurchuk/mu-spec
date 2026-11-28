@@ -3573,9 +3573,17 @@ def _parse_proposal_members(
     store: ProjectStore, project: str, proposal: dict
 ) -> dict[str, set[Identifier]]:
     known = {e.id for e in store.load_all(project)}
+    existing = store.load_manifest(project).slices
     seen: dict[Identifier, str] = {}
     out: dict[str, set[Identifier]] = {}
     for name, members in proposal.items():
+        if name in existing:
+            # Ratifying replaced its membership without moving an entry, and a
+            # later split then held one twice or dropped one from disk (11-28).
+            raise ServiceError(
+                f"slice {name!r} already exists. A ratified slice changes only "
+                "by split_slice; propose new slices for unowned entries"
+            )
         if not isinstance(members, list):
             raise ServiceError(f"members of {name!r} must be a list")
         ids = set()
