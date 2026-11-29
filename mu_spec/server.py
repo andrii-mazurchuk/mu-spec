@@ -815,6 +815,8 @@ def _tools() -> list[dict[str, Any]]:
             "the to-do list and blocks nothing. "
             "Blocking kinds: `orphan` (derives from something missing, "
             "sideways, or nothing at all), `bad_dependency`, "
+            "`dependency_cycle` (live spec entries whose depends_on loops, so "
+            "their work units can never be ordered; named on the lowest member), "
             "`stranded`, `bad_import` (a spec's `Imports:` line names an "
             "entry it has no depends_on edge to), and two read against the module "
             "map: `bad_module_import` (an imported module nobody declares, "
@@ -1903,10 +1905,13 @@ def _handle(
             # before anything is written, then the person's cut and the
             # person's press run -- the same code, under the agent's name.
             busy = bool(runs and (runs.status(project) or {}).get("phase") == "running")
-            check = service.auto_ship_conditions(store, project, busy=busy)
-            if not check["allowed"]:
-                return 409, JSON, json.dumps(check)
-            cut = service.auto_ship_cut(store, project, body, check, events, now_fn, actor)
+            # One world for check and cut (Andrey, 11-29): an amendment landing
+            # between them went into a cut nobody had checked.
+            with store.lock:
+                check = service.auto_ship_conditions(store, project, busy=busy)
+                if not check["allowed"]:
+                    return 409, JSON, json.dumps(check)
+                cut = service.auto_ship_cut(store, project, body, check, events, now_fn, actor)
             if not cut.get("cut"):
                 return 409, JSON, json.dumps({**check, "cut": cut})
             status, ctype, text = _press(store, project, {}, runs, emit_client,

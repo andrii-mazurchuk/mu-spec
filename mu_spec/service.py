@@ -33,6 +33,7 @@ from typing import Any, Callable
 from mu_spec.gates import (
     BAD_DEPENDENCY,
     BAD_IMPORT,
+    DEPENDENCY_CYCLE,
     ORPHAN,
     RETIRED_MENTION,
     UNLINKED_MENTION,
@@ -106,7 +107,7 @@ COMMENTS_FILE = "comments.jsonl"
 # the audit pilot; promoting it is adding it back here.
 _BLOCKING = (
     ORPHAN, BAD_DEPENDENCY, STRANDED, BAD_IMPORT,
-    BAD_MODULE_IMPORT, UNDECLARED_PATH,
+    BAD_MODULE_IMPORT, UNDECLARED_PATH, DEPENDENCY_CYCLE,
 )
 # Reported in their own list and never counted against `complete`
 # (retired 11-14, unlinked 11-15).
