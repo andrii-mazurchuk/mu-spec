@@ -1528,6 +1528,15 @@ def handle(
     """
     events = events or Lifecycle(store.events_path())
     body = body or {}
+    try:
+        json.dumps(body, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        # JSON's "\ud800" decodes to a lone surrogate, which no store file can
+        # hold: it failed deep in a write with the codec's text (11-28). Not
+        # logged either -- the log line could not be written.
+        return 400, JSON, json.dumps({"error": (
+            "the body holds a lone surrogate (\\ud800-\\udfff without its pair); "
+            "send a real character or a complete surrogate pair")})
     claimed = body.get("actor")
     who = claimed.strip() if isinstance(claimed, str) and claimed.strip() else (
         actor or "unknown"
