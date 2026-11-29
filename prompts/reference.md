@@ -290,8 +290,9 @@ Identifiers are pure ASCII: a layer letter, a hyphen, a number — `S-31`. A uni
   half-carried. Unsound **blocks**: writes are refused and no work unit is
   issued.
 
-  Two shapes of unsound, and they want different responses. An `orphan` or
-  `bad_dependency` is **malformed** -- fix the graph, do
+  Two shapes of unsound, and they want different responses. An `orphan`,
+  `bad_dependency` or `dependency_cycle` (spec entries whose `depends_on`
+  loops; drop one edge) is **malformed** -- fix the graph, do
   not work around it. A **`stranded`** entry is well formed and merely
   behind: a parent was retired and the finding names its successor. The
   remedy is to re-derive, not to repair.

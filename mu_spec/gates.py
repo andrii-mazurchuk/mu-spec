@@ -69,6 +69,10 @@ from mu_spec.identifiers import (
 ORPHAN = "orphan"
 UNSERVED = "unserved"
 BAD_DEPENDENCY = "bad_dependency"
+# Live spec entries whose depends_on loops (Andrey, 11-29). Spec only: units
+# are 1:1 with spec entries, so the loop is work units each waiting on the
+# next, which Ship refused only once a person pressed it.
+DEPENDENCY_CYCLE = "dependency_cycle"
 UNTESTED = "untested"
 # An entry whose every derives-from problem is that a parent RETIRED. It
 # still blocks -- work packages must be withheld until it is re-derived --
@@ -232,6 +236,27 @@ def unserved(graph: Graph) -> list[Finding]:
             derives_legally(child, entry.id) for child in graph.children(entry.id)
         )
     ]
+
+
+def dependency_cycles(graph: Graph) -> list[Finding]:
+    """One finding per loop among live spec entries' depends_on, on its
+    lowest member. An edge to a retired entry is `bad_dependencies`' finding
+    and closes no loop here."""
+    from mu_spec.slice_gates import cycles  # it imports this module
+
+    live = {e.id for e in graph.entries()
+            if e.id.layer == SPEC and graph.superseded_by(e.id) is None}
+    edges = {str(e.id): tuple(str(d) for d in e.depends_on if d in live)
+             for e in graph.entries() if e.id in live}
+    out = []
+    for group in cycles(edges):
+        ids = sorted((parse(i) for i in group), key=sort_key)
+        out.append(Finding(
+            DEPENDENCY_CYCLE, ids[0],
+            f"{', '.join(map(str, ids))} depend on each other, so their work units "
+            "each wait on the next and no Ship can order them -- drop one edge",
+        ))
+    return out
 
 
 def bad_dependencies(graph: Graph) -> list[Finding]:
@@ -604,6 +629,7 @@ def admission_gates(graph: Graph) -> list[Finding]:
     findings = (
         orphans(graph)
         + bad_dependencies(graph)
+        + dependency_cycles(graph)
         + unserved(graph)
         + untested(graph)
         + imports(graph)
