@@ -560,6 +560,16 @@ def test_a_quoted_id_is_test_data_and_is_never_rewritten():
         in ticket.body
 
 
+def test_an_id_shaped_token_that_is_no_id_renders_as_written():
+    """T-641's example 'S-0' raised "identifier numbers start at 1" in the
+    rewrite and cost unit S-645-T its issue (cut 15, 12-05). Text, not a crash."""
+    body = "P(B, [S-0], {}) holds (S-0 is live outside the cut); S-09 moved."
+    payload = {**IMPL, "entries": [{**IMPL["entries"][0], "body": body}]}
+    ticket = render(payload, retired=RETIRED)
+    assert "P(B, [S-0], {}) holds (S-0 is live outside the cut); S-19 (was S-09) moved." \
+        in ticket.body
+
+
 def test_keys_title_blockers_and_the_machine_block_are_never_rewritten():
     payload = {**_citing(), "follows": ["S-09-T"], "overlap": ["S-09"],
                "unit": {**IMPL["unit"], "key": "S-09", "anchor": "S-09"}}
