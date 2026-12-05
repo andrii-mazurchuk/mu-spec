@@ -34,7 +34,9 @@ import json
 import re
 
 from mu_spec import body as bodies
-from mu_spec.identifiers import LEGACY_SEPARATOR, SEPARATOR, parse as parse_id
+from mu_spec.identifiers import (
+    LEGACY_SEPARATOR, SEPARATOR, InvalidIdentifier, parse as parse_id,
+)
 from mu_spec.units import TEST_SUFFIX, anchor_of, is_test_key
 
 # GitHub allows 256. A title is a line in a list, not a manifest, and a unit
@@ -370,7 +372,10 @@ def _render(payload, repo, cut_seq, extra_labels, batch, existing=frozenset(), r
         def swap(match: "re.Match") -> str:
             if bodies.quoted(match):
                 return match.group(0)
-            old = str(parse_id(match.group(0)))
+            try:
+                old = str(parse_id(match.group(0)))
+            except InvalidIdentifier:  # `S-0` in an example: text (12-05)
+                return match.group(0)
             new = retired.get(old)
             if not new:
                 return match.group(0)
