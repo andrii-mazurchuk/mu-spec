@@ -438,6 +438,15 @@ def two_successors(graph: Graph) -> list[Finding]:
     ]
 
 
+@functools.lru_cache(maxsize=16384)
+def mentions(text: str, layer: str) -> tuple[str, ...]:
+    """The ids a body names, provenance lines out. Bodies are append-only, so
+    this never changes; uncached, the two gates below re-parsed every body on
+    each of an amendment's three gate passes and pushed submit past the
+    node's 5 s proxy on project mu-spec (12-05)."""
+    return parse_body(strip_provenance(text), layer).id_mentions
+
+
 def unlinked_mentions(graph: Graph) -> list[Finding]:
     """A spec id named in an entry's body that none of its edges reach --
     derives_from, depends_on, supersedes, or its own id. A
@@ -451,8 +460,8 @@ def unlinked_mentions(graph: Graph) -> list[Finding]:
         linked = {str(entry.id), *map(str, entry.derives_from), *map(str, entry.depends_on)}
         if entry.supersedes is not None:
             linked.add(str(entry.supersedes))
-        named = parse_body(strip_provenance(entry.body), entry.id.layer).id_mentions
-        loose = [i for i in named if i.startswith(SPEC) and i not in linked]
+        named = mentions(entry.body if isinstance(entry.body, str) else "", entry.id.layer)
+        loose =[i for i in named if i.startswith(SPEC) and i not in linked]
         if loose:
             findings.append(Finding(UNLINKED_MENTION, entry.id,
                                     f"names {', '.join(loose)} in its body with no edge to "
@@ -467,7 +476,7 @@ def retired_mentions(graph: Graph) -> list[Finding]:
     Provenance lines are history and are read without."""
     findings: list[Finding] = []
     for entry in graph.entries():
-        named = parse_body(strip_provenance(entry.body), entry.id.layer).id_mentions
+        named = mentions(entry.body if isinstance(entry.body, str) else "", entry.id.layer)
         stale = []
         for cited in named:
             old = parse(cited)
