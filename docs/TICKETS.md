@@ -1,7 +1,8 @@
 # Tickets after they exist: reissue, withdrawal, waves, and the loop back
 
-Ratified with Andrey on 2026-10-06. The consumer side was settled with the session
-that owns it (Paperclip: ingest, path-guard, Case, Lain). Each rule below says which
+Ratified with Andrey on 2026-10-06. The consumer side was first settled with Paperclip
+(ingest, path-guard, Case, Lain), which is retired. The consumer is now **forge**, a
+standalone repo with its own implementers (Andrey, 2026-12-12). Each rule below says which
 side it binds. mu-spec never names that consumer in code. Everything consumer-specific
 in this unit is a value in a project's configuration.
 
@@ -266,12 +267,12 @@ ticket still fits GitHub's 65,536-character limit.
   139 of 144 carry their neighbours in full.
 - The ticket isn't the cost driver. For one run (S-01-T, $4.00 without the cancelled
   run), the ticket was about 8% of cached input. Turns multiplied by context dominated
-  the cost, and every lookup Case is spared removes turns.
+  the cost, and every lookup the implementer is spared removes turns.
 
 **The 5 that don't fit** (S-105, S-107, S-38-T, S-69, S-76-T) keep titles, and list the ids in
 the machine block as `context_ids`. Fetching those is a consumer decision. The
-candidate is Paperclip's `plan` document, which is injected into the prompt with no cap.
-It isn't built.
+candidate in the Paperclip era was its `plan` document, injected into the prompt with no
+cap. It wasn't built, and forge has not been asked.
 
 Contracts the unit *depends on* stay as titles. In DARK, every one of them is built by
 a unit it waits on, so the code is in the repository by the time the ticket is worked.
@@ -302,6 +303,11 @@ The machine block gains `project`, `batch` and `context_ids`. All are additive, 
 consumer's parser ignores unknown fields.
 
 ## 8. The consumer's half (binding on their side, recorded here so both sides read one list)
+
+> **Paperclip era.** Settled with Paperclip, which is retired. forge, the current consumer,
+> has not re-confirmed this half; it is re-settled with Andrey at implementation time
+> (efficiency map, "Consumer contract"). The names below (Case, Lain, TARS, the ingest)
+> are Paperclip's.
 
 1. **Add `cto:admitted` at admission, then re-read the body, then admit from the
    re-read.** That ordering closes the race from their side.
@@ -337,7 +343,7 @@ Findings go to mu-spec automatically. A finding is filed as a mu-spec issue
 
 One finding per entry.
 
-**Two levels:**
+**Two levels** (Paperclip era; forge's flow is to be re-settled, see §8):
 - **At wave review:** Lain files each finding and the team continues. Nothing new
   arrives until Andrey amends the spec anyway.
 - **Inside one unit:** Case stops when the contract is **contradictory or
