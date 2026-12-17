@@ -806,10 +806,18 @@ def _tools() -> list[dict[str, Any]]:
         ),
         tool(
             "get_entry",
-            "One entry's full body, its parents, and what derives from it.",
+            "One entry's full body, its parents, and what derives from it. "
+            "`view=interface` gives the header plus the interface (S/T: "
+            "every code fence and the Imports/Errors lines; I/B/A: the first "
+            "paragraph); `view=header` the header alone. Every view carries "
+            "`rendered` (a test's file, a spec's modules), `stranded_by` "
+            "(retired parent -> its live head) and `outdated` ({root, via} "
+            "when a stranded entry lies upstream). `history=false` turns a "
+            "retired id into a stub naming its `live_head`.",
             "GET",
             "/projects/{project}/entries/{id}",
-            {"project": s, "id": s},
+            {"project": s, "id": s, "view": enum(service.ENTRY_VIEWS),
+             "history": {"type": "boolean"}},
             ("project", "id"),
         ),
         tool(
@@ -1863,7 +1871,7 @@ def _handle(
             return (
                 200,
                 JSON,
-                json.dumps(service.get_entry(store, project, params["id"])),
+                json.dumps(service.get_entry(store, project, params["id"], query)),
             )
 
         if name == "amendment":
