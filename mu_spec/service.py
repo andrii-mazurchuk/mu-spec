@@ -40,6 +40,7 @@ from mu_spec.gates import (
     STRANDED,
     TWO_SUCCESSORS,
     admission_gates,
+    change_state,
     live_successor,
     two_successors,
 )
@@ -175,6 +176,11 @@ def _gate_report(graph: Graph, manifest: Manifest) -> dict[str, Any]:
                            lambda: _compute_gate_report(graph, manifest)))
 
 
+def _change_state(graph: Graph) -> dict:
+    """gates.change_state, computed once per graph like the gate report."""
+    return _per_graph(graph, "change_state", lambda: change_state(graph))
+
+
 def _compute_gate_report(graph: Graph, manifest: Manifest) -> dict[str, Any]:
     """Two different questions, reported separately because they have
     different consequences.
@@ -219,14 +225,22 @@ def _compute_gate_report(graph: Graph, manifest: Manifest) -> dict[str, Any]:
     # `complete` made sessions re-issue whole layers to clear it.
     cosmetic = [f for f in findings if f.kind in COSMETIC]
     findings = [f for f in findings if f.kind not in COSMETIC]
+    # D6: a stranded finding says whether it can be worked now, top-down.
+    stranded = _change_state(graph)["stranded"] if any(
+        f.kind == STRANDED for f in findings) else {}
+
+    def row(f):
+        out = {"kind": f.kind, "id": str(f.id), "detail": f.detail}
+        if f.kind == STRANDED:
+            out["ready"] = stranded.get(str(f.id), {}).get("ready", True)
+        return out
+
     return {
         "sound": not any(f.kind in _BLOCKING for f in findings)
         and not slice_findings,
         "complete": not findings,
         "clean": not findings and not slice_findings,
-        "findings": [
-            {"kind": f.kind, "id": str(f.id), "detail": f.detail} for f in findings
-        ],
+        "findings": [row(f) for f in findings],
         "cosmetic": [
             {"kind": f.kind, "id": str(f.id), "detail": f.detail} for f in cosmetic
         ],

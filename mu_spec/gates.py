@@ -195,6 +195,45 @@ def orphans(graph: Graph) -> list[Finding]:
     return findings
 
 
+def change_state(graph: Graph) -> dict[str, dict]:
+    """Where a correction stands, from the graph alone (R-Q3, R-Q9, D6).
+
+    `stranded`: live entries with any edge (derives_from or depends_on) into
+    a retired id, each naming retired -> live head, and `ready` when no other
+    stranded entry lies upstream -- the order a cascade is worked in.
+    `outdated`: every other entry in the downstream cone (children and
+    dependents, transitively) of a stranded one, with the stranded `root` and
+    the entry it was reached `via`. Reported on read; nothing here blocks."""
+    stranded: dict[Identifier, dict] = {}
+    for entry in graph.entries():
+        retired = {
+            str(t): str(live_successor(graph, t))
+            for t in (*entry.derives_from, *entry.depends_on)
+            if graph.superseded_by(t) is not None
+        }
+        if retired:
+            stranded[entry.id] = {"stranded_by": retired, "ready": True}
+
+    outdated: dict[str, dict] = {}
+    for root in sorted(stranded, key=sort_key):
+        queue, seen = [root], {root}
+        while queue:
+            via = queue.pop(0)
+            for nxt in (*graph.children(via), *graph.dependents(via)):
+                if nxt in seen:
+                    continue
+                seen.add(nxt)
+                queue.append(nxt)
+                if nxt in stranded:
+                    stranded[nxt]["ready"] = False
+                elif str(nxt) not in outdated:
+                    outdated[str(nxt)] = {"root": str(root), "via": str(via)}
+    return {
+        "stranded": {str(i): s for i, s in sorted(stranded.items(), key=lambda kv: sort_key(kv[0]))},
+        "outdated": outdated,
+    }
+
+
 def untested(graph: Graph) -> list[Finding]:
     """A live spec entry must have at least one live test entry deriving from
     it. A contract with no scenario is a contract nothing can falsify.
