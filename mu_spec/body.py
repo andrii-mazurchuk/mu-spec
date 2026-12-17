@@ -213,6 +213,30 @@ def interface(body: str) -> list[str]:
     return out
 
 
+def interface_text(body: str, layer: str) -> str:
+    """The interface of an entry in any language (E-Q6, D7). For S and T:
+    the `Imports:`/`Errors:` lines and every code fence verbatim, fence lines
+    included, in body order; an unclosed fence runs to the end. For I, B and
+    A: the first paragraph that is not a heading."""
+    lines = (body or "").splitlines()
+    if layer not in (SPEC, TEST):
+        for para in re.split(r"\n\s*\n", "\n".join(lines)):
+            if para.strip() and not para.lstrip().startswith("#"):
+                return para.strip()
+        return ""
+    out, in_fence = [], False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            out.append(line)
+        elif in_fence:
+            out.append(line)
+        elif stripped.startswith((IMPORTS, ERRORS)):
+            out.append(stripped)
+    return "\n".join(out)
+
+
 # -- CODE FACTS --------------------------------------------------------------
 #
 # What the report-only kinds (M4, M6, M7, M9) read out of a body's code. All
