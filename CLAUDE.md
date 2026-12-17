@@ -119,6 +119,13 @@ is an error the caller sees, not a warning in a log.
   raiser proceeds on a stated assumption. Anything else means blocking or
   nondeterminism, and the audit property is gone either way.
 
+- **Every update is backward compatible** (Andrey, 2026-12-10). A new rule
+  on entry shape, a renamed field or a retired tool must still load, serve
+  and gate every existing corpus. New rules apply to new amendments only;
+  existing entries are grandfathered, never rewritten in place. Moving old
+  projects onto new rules is a deliberate, costed migration run that Andrey
+  schedules, never a side effect of a deploy.
+
 ### Two decisions already made — do not reopen
 
 - **No vector search, no embeddings, no similarity ranking.** Retrieval is
