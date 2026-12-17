@@ -235,3 +235,61 @@ def test_a_failing_event_write_does_not_fail_the_request(store, prompts):
                            {"type": "initiate", "title": "t", "project": "m"})
     assert status == 201
     assert payload["message_id"] == "msg-0001"
+
+
+# -- MS-02: actor filter and limit ---------------------------------------------
+
+
+def _events(store, prompts, path):
+    status, payload = call(store, prompts, "GET", path)
+    assert status == 200
+    return payload
+
+
+def test_events_filter_by_actor(store, prompts):
+    mid = seed(store, prompts)
+    call(store, prompts, "POST", "/projects/m/amendments",
+         {"actor": "bob", "in_response_to": mid,
+          "entries": [{"layer": "I", "title": "sellers sell"}]})
+    call(store, prompts, "POST", "/projects/m/issues",
+         {"actor": "bob", "target": "I-01", "kind": "additive", "claim": "c",
+          "raised_by": "x"})
+    call(store, prompts, "POST", "/projects/m/issues/iss-0001/close",
+         {"actor": "bob", "status": "resolved", "note": "done"})
+    rows = _events(store, prompts, "/projects/m/events?actor=bob")["events"]
+    kinds = {e["kind"] for e in rows}
+    assert {"mutation", "derivation", "issue_raised", "issue_closed"} <= kinds
+    assert all(e["facts"].get("actor") == "bob" for e in rows)
+    assert _events(store, prompts, "/projects/m/events?actor=nobody")["events"] == []
+
+
+def test_events_limit_forward_from_since(store, prompts):
+    seed(store, prompts)
+    every = _events(store, prompts, "/events")["events"]
+    page = _events(store, prompts, f"/events?since={every[0]['seq']}&limit=2")
+    assert [e["seq"] for e in page["events"]] == [e["seq"] for e in every[1:3]]
+    assert page["more"] is True
+    assert page["next_since"] == every[2]["seq"]
+    last = _events(store, prompts, f"/events?since={every[-2]['seq']}&limit=5")
+    assert last["more"] is False
+    assert len(last["events"]) == 1
+
+
+def test_events_limit_tail_without_since(store, prompts):
+    seed(store, prompts)
+    every = _events(store, prompts, "/events")["events"]
+    tail = _events(store, prompts, "/events?limit=2")
+    assert [e["seq"] for e in tail["events"]] == [e["seq"] for e in every[-2:]]
+    assert tail["more"] is True
+    assert tail["next_since"] == every[-1]["seq"]
+
+
+def test_events_no_params_unchanged(store, prompts):
+    seed(store, prompts)
+    payload = _events(store, prompts, "/projects/m/events")
+    assert set(payload) == {"project", "events", "next_since"}
+
+
+def test_events_bad_limit_is_a_400(store, prompts):
+    status, _ = call(store, prompts, "GET", "/events?limit=x")
+    assert status == 400
