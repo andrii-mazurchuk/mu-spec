@@ -527,11 +527,17 @@ def _tools() -> list[dict[str, Any]]:
             "because it could not derive something. This is what the graph "
             "cannot tell you: a gate that failed and was then fixed leaves "
             "no trace in the fixed graph. Pass `since` (a seq) to page. "
+            "`actor` keeps only events naming that actor (every mutation; "
+            "derivation, correction and issue events recorded since the "
+            "field was added). `limit` caps the reply: with `since`, the "
+            "first N after it; without, the last N; `more` says whether "
+            "rows were left out. "
             "Analysis, not operation -- never load this during ordinary work.",
             "GET",
             "/projects/{project}/events",
             {"project": s, "kind": enum(lc.KINDS),
-             "since": {"type": "integer"}},
+             "since": {"type": "integer"}, "actor": s,
+             "limit": {"type": "integer", "minimum": 1}},
             ("project",),
         ),
         tool(
@@ -1822,7 +1828,7 @@ def _handle(
                 201,
                 JSON,
                 json.dumps(
-                    service.raise_issue(store, issues, project, body or {}, now_fn, events)
+                    service.raise_issue(store, issues, project, body or {}, now_fn, events, actor)
                 ),
             )
 
@@ -1862,7 +1868,7 @@ def _handle(
 
         if name == "amendment":
             result = service.submit_amendment(
-                store, inbox, project, body, events, now_fn, issues
+                store, inbox, project, body, events, now_fn, issues, actor
             )
             # A preview succeeded whatever it found; `admitted` says what the
             # commit would do.

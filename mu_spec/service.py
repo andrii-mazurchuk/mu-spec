@@ -547,6 +547,7 @@ def submit_amendment(
     events: Lifecycle | None = None,
     now_fn: Callable[[], float] = time.time,
     issues: IssueLog | None = None,
+    actor: str = "unknown",
 ) -> dict:
     if body.get("dry_run") is True:
         return preview_amendment(store, inbox, project, body, issues, now_fn)
@@ -556,7 +557,7 @@ def submit_amendment(
     with store.lock:
         return _idempotent(
             store, project, "amendment", body,
-            lambda: _submit_amendment(store, inbox, project, body, events, now_fn, issues),
+            lambda: _submit_amendment(store, inbox, project, body, events, now_fn, issues, actor),
             keep=lambda r: bool(r.get("admitted")),
         )
 
@@ -726,6 +727,7 @@ def _submit_amendment(
     events: Lifecycle | None = None,
     now_fn: Callable[[], float] = time.time,
     issues: IssueLog | None = None,
+    actor: str = "unknown",
 ) -> dict:
     """Record a batch of derived entries -- the result of an agent
     propagating a change downward.
@@ -1120,6 +1122,7 @@ def _submit_amendment(
             in_response_to=cite_id,
             request_type=request_type,
             slice=slice_name,
+            actor=actor,
             layers=sorted({e.id.layer_name for e in staged}),
         )
         if retired:
@@ -1136,6 +1139,7 @@ def _submit_amendment(
                 entered_at=topmost.layer_name,
                 replaced_by=created,
                 stranded=[str(f.id) for f in stale],
+                actor=actor,
             )
     return {
         "admitted": True,
@@ -1240,6 +1244,7 @@ def raise_issue(
     body: dict,
     now_fn: Callable[[], float],
     events: Lifecycle | None = None,
+    actor: str = "unknown",
 ) -> dict:
     """File a request against an artifact.
 
@@ -1254,7 +1259,7 @@ def raise_issue(
     """
     return _idempotent(
         store, project, "issue", body,
-        lambda: _raise_issue(store, issues, project, body, now_fn, events),
+        lambda: _raise_issue(store, issues, project, body, now_fn, events, actor),
         keep=lambda r: True,
     )
 
@@ -1266,6 +1271,7 @@ def _raise_issue(
     body: dict,
     now_fn: Callable[[], float],
     events: Lifecycle | None = None,
+    actor: str = "unknown",
 ) -> dict:
     manifest = store.load_manifest(project)
     target_slice = None
@@ -1296,6 +1302,7 @@ def _raise_issue(
             claim=issue.claim,
             assumption=issue.assumption,
             round=issue.round,
+            actor=actor,
         )
     return {
         **issue.to_json(),
@@ -1343,6 +1350,7 @@ def close_issue(
             note=(issue.resolution or {}).get("note", ""),
             produced=(issue.resolution or {}).get("produced", []),
             by=actor,
+            actor=actor,
         )
     return issue.to_json()
 
@@ -3373,12 +3381,23 @@ def list_events(events: Lifecycle, project: str | None, query: dict) -> dict:
         since = int(query.get("since") or 0)
     except (TypeError, ValueError) as exc:
         raise ServiceError("'since' must be a number") from exc
-    rows = events.list(project=project, kind=query.get("kind"), since=since)
-    return {
-        "project": project,
-        "events": [e.to_json() for e in rows],
-        "next_since": rows[-1].seq if rows else since,
-    }
+    raw_limit = query.get("limit")
+    try:
+        limit = None if raw_limit in (None, "") else int(raw_limit)
+    except (TypeError, ValueError) as exc:
+        raise ServiceError("'limit' must be a number") from exc
+    if limit is not None and limit < 1:
+        raise ServiceError("'limit' must be at least 1")
+    rows = events.list(project=project, kind=query.get("kind"), since=since,
+                       actor=query.get("actor") or None)
+    reply: dict[str, Any] = {"project": project}
+    if limit is not None:
+        # With `since` it pages forward; without it, the tail -- the last N.
+        reply["more"] = len(rows) > limit
+        rows = rows[:limit] if query.get("since") not in (None, "") else rows[-limit:]
+    reply["events"] = [e.to_json() for e in rows]
+    reply["next_since"] = rows[-1].seq if rows else since
+    return reply
 
 
 # -- 6. review the final layer ----------------------------------------------

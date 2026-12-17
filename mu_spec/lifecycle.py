@@ -236,10 +236,15 @@ class Lifecycle:
         project: str | None = None,
         kind: str | None = None,
         since: int = 0,
+        actor: str | None = None,
     ) -> list[Event]:
         out = [e for e in self._read() if e.seq > since]
         if project:
             out = [e for e in out if e.project == project]
         if kind:
             out = [e for e in out if e.kind == kind]
+        if actor:
+            # Only events naming an actor match. Derivation and issue events
+            # older than the field are reached through their mutation rows.
+            out = [e for e in out if e.facts.get("actor") == actor]
         return out
