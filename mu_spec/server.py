@@ -531,11 +531,21 @@ def _tools() -> list[dict[str, Any]]:
             "the spine row). A retired id comes back as a stub naming its "
             "`live_head`, followed by that head marked `requested_as`. Ids "
             "that do not exist are listed in `missing`. Served on an unsound "
-            "graph.",
+            "graph. `relations` lists what comes back around the target "
+            "(comma list; default all; empty or `none` = the target alone): "
+            "parents (body), dependencies, importers and children "
+            "(interface), tests and same-slice siblings (header), ancestors "
+            "above the parents (id + title). An entry appears once, under "
+            "the first of those; an edge into a retired id shows its live "
+            "head with `edge_points_at`. Raise a level with "
+            "`detail=<relation>:<level>` pairs beside the target's level, "
+            "e.g. `detail=header,importers:body`. A reply over 60000 chars "
+            "is refused with the per-relation counts -- narrow it rather "
+            "than paging.",
             "GET",
             "/projects/{project}/context",
             {"project": s, "ids": s, "slice": s, "layer": enum(ALL_LAYERS),
-             "detail": enum(service.ENTRY_VIEWS)},
+             "detail": s, "relations": s},
             ("project",),
         ),
         tool(
@@ -1669,7 +1679,8 @@ def _handle(
     # Without this every entry lookup 404s -- which is every identifier this
     # unit has ever issued.
     path = unquote(parsed.path).rstrip("/") or "/"
-    query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+    # Blank values kept: `relations=` (none) differs from no `relations`.
+    query = {k: v[0] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()}
     body = body or {}
 
     name: str | None = None
