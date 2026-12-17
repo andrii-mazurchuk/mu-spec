@@ -1308,6 +1308,108 @@ def get_entry(
     return view
 
 
+def _at_detail(entry: Entry, graph: Graph, manifest: Manifest, detail: str) -> dict:
+    """An entry as get_context returns it: the header, plus the interface or
+    the body at those levels."""
+    out = _header(entry, graph, manifest)
+    if detail == "body":
+        out["body"] = entry.body
+    elif detail == "interface":
+        out["interface"] = bodies.interface_text(entry.body, entry.id.layer)
+    return out
+
+
+def _csv(raw: Any) -> list[str]:
+    return [p.strip() for p in str(raw or "").split(",") if p.strip()]
+
+
+CONTEXT_HINT = (
+    "No selector: this is the overview. Read entries with ids=S-12,S-14 "
+    "(a batch), or slice=<name> and/or layer=<I|B|A|S|T>; detail=body|"
+    "interface|header sets the level (header gives spine rows)."
+)
+
+
+def get_context(
+    store: ProjectStore, issues: IssueLog | None, project: str, query: dict
+) -> dict:
+    """The relation view (R-Q1, D7): a target set at a chosen detail. Served
+    on an unsound graph -- the cascade reads need it most then. With no
+    selector it is the overview: counts, never entries (R-Q16, R-Q18)."""
+    detail = query.get("detail") or "body"
+    if detail not in ENTRY_VIEWS:
+        raise ServiceError(f"'detail' must be one of {ENTRY_VIEWS}")
+    layer, slice_name, ids = query.get("layer"), query.get("slice"), _csv(query.get("ids"))
+    if layer and layer not in ALL_LAYERS:
+        raise ServiceError(f"'layer' must be one of {ALL_LAYERS}")
+    graph = store.load_graph(project)
+    manifest = store.load_manifest(project)
+    if slice_name and slice_name not in manifest.slices:
+        raise ServiceError(f"no slice '{slice_name}'; slices: {sorted(manifest.slices)}")
+
+    live = graph.entries()
+    if not (ids or layer or slice_name):
+        layers: dict[str, int] = {}
+        slices: dict[str, int] = {}
+        for entry in live:
+            layers[entry.id.layer_name] = layers.get(entry.id.layer_name, 0) + 1
+            owner = manifest.slice_of(entry.id)
+            if owner:
+                slices[owner] = slices.get(owner, 0) + 1
+        return {
+            "project": project,
+            "overview": {
+                "layers": layers,
+                "slices": slices,
+                "open_issues": len(issues.list(project=project, status=OPEN)) if issues else 0,
+                "stranded": len(_change_state(graph)["stranded"]),
+                "sound": _gate_report(graph, manifest)["sound"],
+            },
+            "hint": CONTEXT_HINT,
+        }
+
+    target: list[dict] = []
+    missing: list[str] = []
+    if ids:
+        seen: set[Identifier] = set()
+        for raw in ids:
+            try:
+                ident = parse(raw)
+            except InvalidIdentifier:
+                missing.append(raw)
+                continue
+            entry = graph.get(ident)
+            if entry is None:
+                missing.append(raw)
+                continue
+            if graph.superseded_by(ident) is not None:
+                head = live_successor(graph, ident)
+                target.append({"id": str(ident), "title": entry.display_title,
+                               "superseded_by": str(graph.superseded_by(ident)),
+                               "live_head": str(head), "stub": True})
+                if head in seen:
+                    continue
+                seen.add(head)
+                target.append({**_at_detail(graph.get(head), graph, manifest, detail),
+                               "requested_as": str(ident)})
+                continue
+            if ident not in seen:
+                seen.add(ident)
+                target.append(_at_detail(entry, graph, manifest, detail))
+    else:
+        for entry in live:
+            if layer and entry.id.layer != layer:
+                continue
+            if slice_name and manifest.slice_of(entry.id) != slice_name:
+                continue
+            target.append(_at_detail(entry, graph, manifest, detail))
+    out: dict[str, Any] = {"project": project, "detail": detail, "target": target,
+                           "relations": {}}
+    if missing:
+        out["missing"] = missing
+    return out
+
+
 # -- the internal queue -----------------------------------------------------
 
 

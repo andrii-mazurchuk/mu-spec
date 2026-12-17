@@ -520,6 +520,25 @@ def _tools() -> list[dict[str, Any]]:
             ("project",),
         ),
         tool(
+            "get_context",
+            "The read for working on entries: a target set at a chosen "
+            "detail. With no selector it returns the overview -- live counts "
+            "per layer and slice, open issues, stranded count, `sound` -- and "
+            "no entries. Select with `ids` (comma list: the batch read) or "
+            "`slice` and/or `layer` (I|B|A|S|T). `detail` is body (default), "
+            "interface (S/T: code fences and Imports/Errors lines; I/B/A: "
+            "first paragraph) or header (id, title, slice, layer, edges -- "
+            "the spine row). A retired id comes back as a stub naming its "
+            "`live_head`, followed by that head marked `requested_as`. Ids "
+            "that do not exist are listed in `missing`. Served on an unsound "
+            "graph.",
+            "GET",
+            "/projects/{project}/context",
+            {"project": s, "ids": s, "slice": s, "layer": enum(ALL_LAYERS),
+             "detail": enum(service.ENTRY_VIEWS)},
+            ("project",),
+        ),
+        tool(
             "list_events",
             "The project lifecycle in order -- requests as they were "
             "actually worded, derivations, corrections and the layer each "
@@ -1478,6 +1497,7 @@ _ROUTES: list[tuple[str, "re.Pattern[str]", str]] = [
     ("POST", re.compile(rf"^/projects/{_P}/slicing/proposal/ratify$"), "ratify"),
     ("POST", re.compile(rf"^/projects/{_P}/slicing/proposal/reject$"), "reject_proposal"),
     ("GET", re.compile(rf"^/projects/{_P}/insights$"), "insights"),
+    ("GET", re.compile(rf"^/projects/{_P}/context$"), "context"),
     ("GET", re.compile(rf"^/projects/{_P}/events$"), "events"),
     # Unit-wide: the only read that reaches a write naming no project.
     ("GET", re.compile(r"^/events$"), "unit_events"),
@@ -1809,6 +1829,9 @@ def _handle(
                 JSON,
                 json.dumps(service.score_slicing(store, project, body or {})),
             )
+
+        if name == "context":
+            return 200, JSON, json.dumps(service.get_context(store, issues, project, query))
 
         if name == "insights":
             return (

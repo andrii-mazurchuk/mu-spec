@@ -125,8 +125,8 @@ so they are at `GET /stats/structure`, in the same envelope (11-10).
 There is no `/metrics` endpoint: the standard defines `/stats` with a
 `metrics` field inside it, and that is what this implements.
 
-Everything beyond the four is declared in `/tools` — forty-one of them,
-covering the inbox, amendments, slice splitting, waves,
+Everything beyond the four is declared in `/tools` — forty-two of them,
+covering the inbox, amendments, the relation view (`get_context`), slice splitting, waves,
 the issue queue and its reconciliation, module backlinks, work units and
 their cuts, planning, the audit, the slice context, the slicing proposal
 awaiting ratification, the measurement surface, and delegated Ship

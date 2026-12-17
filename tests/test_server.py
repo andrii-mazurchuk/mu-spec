@@ -1786,6 +1786,7 @@ def test_every_route_an_agent_could_call_is_declared(store, prompts):
         "candidates": "propose_slicing",
         "score_slicing": "score_slicing",
         "insights": "get_insights",
+        "context": "get_context",
         "events": "list_events",
         "declare_module": "declare_module",
         "list_modules": "list_modules",
