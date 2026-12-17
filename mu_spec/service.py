@@ -1225,6 +1225,34 @@ def get_spine(store: ProjectStore, project: str, layer: str | None) -> dict:
     }
 
 
+def _header(entry: Entry, graph: Graph, manifest: Manifest) -> dict:
+    """The one header shape (R-Q19): no body, no interface."""
+    header = {
+        "id": str(entry.id),
+        "title": entry.display_title,
+        "slice": manifest.slice_of(entry.id),
+        "layer": entry.id.layer,
+        "derives_from": [str(i) for i in entry.derives_from],
+        "depends_on": [str(i) for i in entry.depends_on],
+    }
+    successor = graph.superseded_by(entry.id)
+    if successor is not None:
+        header["superseded_by"] = str(successor)
+    return header
+
+
+def _rendered(entry: Entry, manifest: Manifest) -> dict:
+    """Facts mu-spec holds structurally, rendered on read rather than stated
+    in a body (E-Q10..E-Q12). `imports` stays empty until MS-22."""
+    out: dict[str, Any] = {"imports": []}
+    holders = sorted(p for p, ids in manifest.modules.items() if entry.id in ids)
+    if entry.id.layer == TEST:
+        out["file"] = holders[0] if holders else "unassigned"
+    elif entry.id.layer == SPEC:
+        out["modules"] = holders
+    return out
+
+
 def get_entry(store: ProjectStore, project: str, identifier: str) -> dict:
     ident = _parse_ids([identifier], "id")[0]
     graph = store.load_graph(project)
