@@ -1311,6 +1311,8 @@ def get_entry(
 def _at_detail(entry: Entry, graph: Graph, manifest: Manifest, detail: str) -> dict:
     """An entry as get_context returns it: the header, plus the interface or
     the body at those levels."""
+    if detail == "title":
+        return {"id": str(entry.id), "title": entry.display_title}
     out = _header(entry, graph, manifest)
     if detail == "body":
         out["body"] = entry.body
@@ -1321,6 +1323,89 @@ def _at_detail(entry: Entry, graph: Graph, manifest: Manifest, detail: str) -> d
 
 def _csv(raw: Any) -> list[str]:
     return [p.strip() for p in str(raw or "").split(",") if p.strip()]
+
+
+# R-Q8 and D34: what each relation carries unless `detail` raises it. The
+# order is also precedence -- an entry reached by two relations appears once,
+# under the first.
+CONTEXT_RELATIONS = {
+    "parents": "body",
+    "dependencies": "interface",
+    "importers": "interface",
+    "children": "interface",
+    "tests": "header",
+    "siblings": "header",
+    "ancestors": "title",
+}
+CONTEXT_LEVELS = ENTRY_VIEWS + ("title",)
+# D7: one reply, never paged. Past this the read is refused with what would
+# have come back, so the caller narrows instead of truncating blind.
+CONTEXT_CEILING = 60_000
+
+
+def _context_detail(raw: Any) -> tuple[str, dict[str, str]]:
+    """`detail=body` (the target) or `detail=header,parents:interface`."""
+    target, levels = "body", dict(CONTEXT_RELATIONS)
+    for part in _csv(raw):
+        name, _, level = part.rpartition(":")
+        if level not in CONTEXT_LEVELS or (not name and level == "title"):
+            raise ServiceError(
+                f"'detail': {part!r}; a level is one of {CONTEXT_LEVELS} "
+                "(title only for a relation)")
+        if not name or name == "target":
+            target = level
+        elif name in CONTEXT_RELATIONS:
+            levels[name] = level
+        else:
+            raise ServiceError(f"'detail': no relation {name!r}; relations: {list(CONTEXT_RELATIONS)}")
+    return target, levels
+
+
+def _relations(graph: Graph, manifest: Manifest, targets: list[Identifier],
+               wanted: list[str], levels: dict[str, str]) -> dict[str, list[dict]]:
+    tset = set(targets)
+
+    def live(ids):
+        """Edges into retired ids read as the live head (D7)."""
+        for i in ids:
+            if graph.superseded_by(i) is None:
+                yield i, None
+            else:
+                yield live_successor(graph, i), i
+
+    found: dict[str, list[tuple[Identifier, Identifier | None]]] = {}
+    for t in targets:
+        found.setdefault("parents", []).extend(live(graph.parents(t)))
+        found.setdefault("dependencies", []).extend(live(graph.dependencies(t)))
+        found.setdefault("importers", []).extend((i, None) for i in graph.dependents(t))
+        for c in graph.children(t):
+            found.setdefault("tests" if c.layer == TEST else "children", []).append((c, None))
+        owner = manifest.slice_of(t)
+        if owner:
+            found.setdefault("siblings", []).extend(
+                (m, None) for m in sorted(manifest.slices[owner].members, key=sort_key)
+                if m.layer == t.layer and m in graph and graph.superseded_by(m) is None)
+    above = {p for t in targets for p in graph.parents(t)}
+    for t in targets:
+        found.setdefault("ancestors", []).extend(
+            (a, None) for a in graph.ancestors(t) if a not in above)
+
+    seen = set(tset)
+    out: dict[str, list[dict]] = {}
+    for name in CONTEXT_RELATIONS:  # precedence order
+        if name not in wanted:
+            continue
+        rows = []
+        for ident, via in found.get(name, []):
+            if ident in seen or graph.get(ident) is None:
+                continue
+            seen.add(ident)
+            row = _at_detail(graph.get(ident), graph, manifest, levels[name])
+            if via is not None:
+                row["edge_points_at"] = str(via)
+            rows.append(row)
+        out[name] = rows
+    return out
 
 
 CONTEXT_HINT = (
@@ -1336,9 +1421,14 @@ def get_context(
     """The relation view (R-Q1, D7): a target set at a chosen detail. Served
     on an unsound graph -- the cascade reads need it most then. With no
     selector it is the overview: counts, never entries (R-Q16, R-Q18)."""
-    detail = query.get("detail") or "body"
-    if detail not in ENTRY_VIEWS:
-        raise ServiceError(f"'detail' must be one of {ENTRY_VIEWS}")
+    detail, levels = _context_detail(query.get("detail"))
+    raw_rel = query.get("relations")
+    wanted = (list(CONTEXT_RELATIONS) if raw_rel is None
+              else [] if str(raw_rel).strip().lower() in ("", "none", "[]")
+              else _csv(raw_rel))
+    unknown = [r for r in wanted if r not in CONTEXT_RELATIONS]
+    if unknown:
+        raise ServiceError(f"'relations': unknown {unknown}; relations: {list(CONTEXT_RELATIONS)}")
     layer, slice_name, ids = query.get("layer"), query.get("slice"), _csv(query.get("ids"))
     if layer and layer not in ALL_LAYERS:
         raise ServiceError(f"'layer' must be one of {ALL_LAYERS}")
@@ -1403,10 +1493,24 @@ def get_context(
             if slice_name and manifest.slice_of(entry.id) != slice_name:
                 continue
             target.append(_at_detail(entry, graph, manifest, detail))
-    out: dict[str, Any] = {"project": project, "detail": detail, "target": target,
-                           "relations": {}}
+    targets = [parse(r["id"]) for r in target if not r.get("stub")]
+    out: dict[str, Any] = {
+        "project": project, "detail": detail, "target": target,
+        "relations": _relations(graph, manifest, targets, wanted, levels),
+    }
     if missing:
         out["missing"] = missing
+    size = len(json.dumps(out))
+    if size > CONTEXT_CEILING:
+        counts = ", ".join(
+            f"{name} {len(rows)} ({len(json.dumps(rows))} chars)"
+            for name, rows in out["relations"].items() if rows)
+        raise ServiceError(
+            f"reply would be {size} chars, over the {CONTEXT_CEILING} ceiling: "
+            f"target {len(target)} ({len(json.dumps(target))} chars)"
+            + (f", {counts}" if counts else "")
+            + ". Narrow it: fewer ids, a slice= with layer=, detail=header "
+            "(or detail=<relation>:header), or relations= naming only what you need.")
     return out
 
 
