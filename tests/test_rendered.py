@@ -25,7 +25,7 @@ def test_header_shape_fields():
     graph = Graph([I1, S1, S2])
     m = manifest()
     assert _header(S2, graph, m) == {
-        "id": "S-02", "title": "new", "slice": "pay", "layer": "S",
+        "id": "S-02", "title": "new", "slice": "pay", "layer": "spec",
         "derives_from": ["A-01"], "depends_on": ["S-03"],
     }
     assert _header(S1, graph, m)["superseded_by"] == "S-02"

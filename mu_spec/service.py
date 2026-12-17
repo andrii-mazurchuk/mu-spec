@@ -1245,7 +1245,7 @@ def _header(entry: Entry, graph: Graph, manifest: Manifest) -> dict:
         "id": str(entry.id),
         "title": entry.display_title,
         "slice": manifest.slice_of(entry.id),
-        "layer": entry.id.layer,
+        "layer": entry.id.layer_name,
         "derives_from": [str(i) for i in entry.derives_from],
         "depends_on": [str(i) for i in entry.depends_on],
     }
@@ -1267,17 +1267,44 @@ def _rendered(entry: Entry, manifest: Manifest) -> dict:
     return out
 
 
-def get_entry(store: ProjectStore, project: str, identifier: str) -> dict:
+ENTRY_VIEWS = ("body", "interface", "header")
+
+
+def get_entry(
+    store: ProjectStore, project: str, identifier: str, query: dict | None = None
+) -> dict:
+    """One entry at the asked detail (R-Q15). A retired id with
+    `history=false` is a stub naming its live head (R-Q3); `history` defaults
+    to true until MS-83, which keeps today's reply."""
+    query = query or {}
+    detail = query.get("view") or "body"
+    if detail not in ENTRY_VIEWS:
+        raise ServiceError(f"'view' must be one of {ENTRY_VIEWS}")
+    history = str(query.get("history", "true")).lower() not in ("false", "0", "no")
     ident = _parse_ids([identifier], "id")[0]
     graph = store.load_graph(project)
     entry = graph.get(ident)
     if entry is None:
         raise ServiceError(f"{ident} does not exist")
-    view = _entry_view(entry, full=True)
-    view["superseded_by"] = (
-        str(graph.superseded_by(ident)) if graph.superseded_by(ident) else None
-    )
-    view["children"] = [str(i) for i in graph.children(ident)]
+    successor = graph.superseded_by(ident)
+    if successor is not None and not history:
+        return {"id": str(ident), "title": entry.display_title,
+                "superseded_by": str(successor),
+                "live_head": str(live_successor(graph, ident)), "stub": True}
+    manifest = store.load_manifest(project)
+    if detail == "body":
+        view = _entry_view(entry, full=True)
+        view["superseded_by"] = str(successor) if successor else None
+        view["children"] = [str(i) for i in graph.children(ident)]
+    else:
+        view = _header(entry, graph, manifest)
+        if detail == "interface":
+            view["interface"] = bodies.interface_text(entry.body, entry.id.layer)
+    state = _change_state(graph)
+    view["rendered"] = _rendered(entry, manifest)
+    view["outdated"] = state["outdated"].get(str(ident))
+    stranded = state["stranded"].get(str(ident))
+    view["stranded_by"] = stranded["stranded_by"] if stranded else None
     return view
 
 
