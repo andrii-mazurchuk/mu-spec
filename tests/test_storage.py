@@ -80,6 +80,19 @@ def test_an_entry_with_no_derives_from_parses_with_no_parents():
     assert entries[0].derives_from == ()
 
 
+def test_old_record_loads_epoch_1():
+    (entry,) = parse_entries('{"id": "I-01", "title": "t"}\n')
+    assert entry.rules == 1
+    # A record at epoch 1 renders byte-identically: old files never change.
+    assert render_entries([entry]) == '{"id": "I-01", "title": "t"}\n'
+
+
+def test_epoch_round_trips_when_above_1():
+    (entry,) = parse_entries('{"id": "I-01", "title": "t", "rules": 2}\n')
+    assert entry.rules == 2
+    assert '"rules": 2' in render_entries([entry])
+
+
 def test_round_trips_through_render():
     entries = parse_entries(SAMPLE)
     assert [

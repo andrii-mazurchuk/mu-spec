@@ -50,6 +50,16 @@ def test_replacing_a_sliced_entry_into_a_named_slice_lands(store, prompts):
     assert "B-02" in members
 
 
+def test_new_entry_stamped_current_epoch(store, prompts):
+    from mu_spec.service import RULES_EPOCH
+
+    mid = seed(store, prompts)
+    _, out = amend(store, prompts, mid, B)
+    (created,) = out["created"]
+    entry = next(e for e in store.load_all("m") if str(e.id) == created)
+    assert entry.rules == RULES_EPOCH >= 2
+
+
 def test_a_new_entry_still_needs_no_slice_where_none_was_needed(store, prompts):
     mid = seed(store, prompts)
     status, _ = amend(store, prompts, mid, B)
