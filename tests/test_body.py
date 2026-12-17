@@ -351,3 +351,35 @@ def test_supersedes_inside_a_paragraph_is_prose_not_provenance():
 def test_a_body_without_provenance_is_returned_as_is():
     for body in ("", "Plain.\n\n\nTrailing spaces kept.  ", None):
         assert strip_provenance(body) == (body or "")
+
+
+# -- MS-03: language-agnostic interface ---------------------------------------
+
+
+from mu_spec.body import interface_text  # noqa: E402
+
+_TS = "```ts\nexport function pay(amount: number): Receipt {\n  return go();\n}\n```"
+
+
+def test_interface_ts_fence_verbatim():
+    body = f"Prose about paying.\n\n{_TS}\n\nMore prose.\n\n```\nraw\n```"
+    assert interface_text(body, SPEC) == f"{_TS}\n```\nraw\n```"
+    assert interface_text(body, TEST) == f"{_TS}\n```\nraw\n```"
+
+
+def test_interface_imports_errors_lines():
+    body = f"Imports: {sid(3)}\nErrors: PaymentDeclined\n\nProse.\n\n{_TS}"
+    assert interface_text(body, SPEC) == (
+        f"Imports: {sid(3)}\nErrors: PaymentDeclined\n{_TS}")
+
+
+def test_interface_unclosed_fence_runs_to_the_end():
+    assert interface_text("```go\nfunc A()", SPEC) == "```go\nfunc A()"
+
+
+def test_interface_prose_first_paragraph():
+    body = "# Heading\n\nA buyer pays\nin one step.\n\nSecond paragraph."
+    for layer in (INTENT, "B", "A"):
+        assert interface_text(body, layer) == "A buyer pays\nin one step."
+    assert interface_text("", INTENT) == ""
+    assert interface_text("## only a heading", "B") == ""
