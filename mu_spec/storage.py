@@ -283,6 +283,9 @@ def parse_entries(text: str) -> list[Entry]:
             raise MalformedEntryFile(f"{where}: {exc}") from exc
 
         supersedes = raw.get("supersedes")
+        rules = raw.get("rules", 1)
+        if type(rules) is not int or rules < 1:
+            raise MalformedEntryFile(f"{where}: 'rules' must be a positive integer")
         entries.append(
             Entry(
                 id=identifier,
@@ -298,6 +301,7 @@ def parse_entries(text: str) -> list[Entry]:
                     else None
                 ),
                 preserves_interface=bool(raw.get("preserves_interface", False)),
+                rules=rules,
             )
         )
     return entries
@@ -330,6 +334,8 @@ def render_entries(entries: list[Entry]) -> str:
             record["supersedes"] = str(entry.supersedes)
         if entry.preserves_interface:
             record["preserves_interface"] = True
+        if entry.rules > 1:
+            record["rules"] = entry.rules
         out.append(json.dumps(record, ensure_ascii=False))
     return "\n".join(out) + "\n" if out else ""
 

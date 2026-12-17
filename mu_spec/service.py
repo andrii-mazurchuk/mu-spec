@@ -112,6 +112,10 @@ _BLOCKING = (
 # Reported in their own list and never counted against `complete`
 # (retired 11-14, unlinked 11-15).
 COSMETIC = (RETIRED_MENTION, UNLINKED_MENTION)
+# Stamped on every entry an amendment creates. A ticket adding a rule for new
+# amendments bumps this, and the rule applies only to entries at or above the
+# epoch that introduced it (CLAUDE.md: every update is backward compatible).
+RULES_EPOCH = 2
 # review_layer's default page size, under the 100k-character tool results
 # that clients refused (11-15).
 REVIEW_MAX_CHARS = 60_000
@@ -864,6 +868,7 @@ def _submit_amendment(
                     else None
                 ),
                 preserves_interface=item.get("preserves_interface") is True,
+                rules=RULES_EPOCH,
             )
         )
         if item.get("preserves_interface") is True and not item.get("supersedes"):

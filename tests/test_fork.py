@@ -44,6 +44,14 @@ def test_a_fork_is_the_same_graph_under_a_new_name(store, prompts):
     assert ids(store, "m-run1") == ids(store, "m")
 
 
+def test_fork_keeps_epoch(store, prompts):
+    seed(store, prompts)
+    fork(store, prompts)
+    epochs = lambda p: {str(e.id): e.rules for e in store.load_all(p)}  # noqa: E731
+    assert epochs("m-run1") == epochs("m")
+    assert set(epochs("m").values()) != {1}  # seeded by amendments, so stamped
+
+
 def test_a_fork_keeps_numbering_and_writes_stay_on_its_own_side(store, prompts):
     mid = seed(store, prompts)
     fork(store, prompts)
