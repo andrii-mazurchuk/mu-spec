@@ -1342,7 +1342,13 @@ CONTEXT_RELATIONS = {
     "tests": "header",
     "siblings": "header",
     "ancestors": "title",
+    # Opt-in rows that are not entries (R-Q14, D21): the target S with no
+    # test, the open issues against the targets, and comments on them.
+    "untested": "header",
+    "open_issues": "header",
+    "comments": "header",
 }
+_NOT_ENTRIES = ("untested", "open_issues", "comments")
 # With no `relations`: the author read (entry-size grilling Q8, 12-18).
 # Siblings and ancestors are opt-in.
 CONTEXT_DEFAULT_RELATIONS = ("parents", "dependencies", "importers", "tests", "children")
@@ -1410,7 +1416,7 @@ def _relations(graph: Graph, manifest: Manifest, targets: list[Identifier],
     seen = set(tset)
     out: dict[str, list[tuple[Identifier, Identifier | None]]] = {}
     for name in CONTEXT_RELATIONS:  # precedence order
-        if name not in wanted:
+        if name not in wanted or name in _NOT_ENTRIES:
             continue
         out[name] = []
         for ident, via in found.get(name, []):
@@ -1444,7 +1450,8 @@ CONTEXT_HINT = (
 
 
 def get_context(
-    store: ProjectStore, issues: IssueLog | None, project: str, query: dict
+    store: ProjectStore, issues: IssueLog | None, project: str, query: dict,
+    inbox: Inbox | None = None,
 ) -> dict:
     """The relation view (R-Q1, D7): a target set at a chosen detail. Served
     on an unsound graph -- the cascade reads need it most then. With no
@@ -1521,9 +1528,18 @@ def get_context(
                 continue
             items.append((entry.id, {}))
 
+    state = _change_state(graph)
+
     def row(ident: Identifier, level: str, extra: dict) -> dict:
         base = ({"id": str(ident)} if level == "ids"
                 else _at_detail(graph.get(ident), graph, manifest, level))
+        # R-Q9 marks, only when set: an entry under a correction says so.
+        stranded = state["stranded"].get(str(ident))
+        if stranded:
+            base["stranded_by"] = stranded["stranded_by"]
+        outdated = state["outdated"].get(str(ident))
+        if outdated:
+            base["outdated"] = f"root {outdated['root']}, via {outdated['via']}"
         return {**base, **extra}
 
     out: dict[str, Any] = {"project": project, "detail": detail, "target": [],
@@ -1543,16 +1559,48 @@ def get_context(
         reduced["target"] = {"asked": detail, "given": given, "count": len(target),
                              "hint": "get_entry returns one entry's full body"}
 
-    found = _relations(graph, manifest, [i[0] for i in items if not isinstance(i, dict)], wanted)
+    targets = [i[0] for i in items if not isinstance(i, dict)]
+
+    def extra(name: str, ident: Identifier, via: Identifier | None) -> dict:
+        out_ = {"edge_points_at": str(via)} if via is not None else {}
+        if name == "tests":  # R-Q14 `scenarios`: what it judges, built yet?
+            out_["judges"] = str(graph.parents(ident)[0]) if graph.parents(ident) else None
+            out_["implemented"] = bool(manifest.implementers(ident))
+        return out_
+
+    found = _relations(graph, manifest, targets, wanted)
     for name, pairs in found.items():
-        extra = lambda via: {"edge_points_at": str(via)} if via is not None else {}  # noqa: E731
         rows, given = _fit(
-            lambda lv: [row(i, lv, extra(v)) for i, v in pairs],
+            lambda lv: [row(i, lv, extra(name, i, v)) for i, v in pairs],
             levels[name], max(budget, 0), "count")
         out["relations"][name] = rows
         budget -= len(json.dumps(rows))
         if given != levels[name]:
             reduced[name] = {"asked": levels[name], "given": given, "count": len(pairs)}
+
+    # Rows that are not entries: whole, then ids, then a count.
+    tids = {str(t) for t in targets}
+    plain: dict[str, list[dict]] = {}
+    if "untested" in wanted:
+        plain["untested"] = [
+            {"id": str(t), "title": graph.get(t).display_title} for t in targets
+            if t.layer == SPEC and not any(c.layer == TEST for c in graph.children(t))]
+    if "open_issues" in wanted:
+        plain["open_issues"] = [
+            i.header() for i in (issues.list(project=project, status=OPEN) if issues else [])
+            if i.target in tids or (slice_name and not ids and i.target_slice == slice_name)]
+    if "comments" in wanted:
+        plain["comments"] = [
+            m.to_json() for t in targets
+            for m in (inbox.list(project=project, kind="comment", target=str(t)) if inbox else [])]
+    for name, full in plain.items():
+        rows, given = _fit(
+            lambda lv: [{"id": r["id"]} for r in full] if lv == "ids" else full,
+            "header", max(budget, 0), "count")
+        out["relations"][name] = rows
+        budget -= len(json.dumps(rows))
+        if given != "header":
+            reduced[name] = {"asked": "header", "given": given, "count": len(full)}
     if reduced:
         out["reduced"] = reduced
     return out
