@@ -290,3 +290,68 @@ def test_the_amendment_reports_a_same_wave_edge_and_admits_it(store, prompts):
     assert status == 200 and payload["admitted"] is True
     assert [f["id"] for f in payload["same_wave_edges"]] == ["S-03"]
     assert payload["gates_delta"]["sound"] is True
+
+
+# -- MS-15: summary, kinds, scope (R-Q5) ---------------------------------------
+
+
+def _gates(store, prompts, qs=""):
+    status, out = call(store, prompts, "GET", f"/projects/m/gates{qs}")
+    assert status == 200, out
+    return out
+
+
+def _mixed(store, prompts):
+    """A blocking orphan (B-01 retired under A-01's feet), a report-only
+    `untested` S-01, and a cosmetic `unlinked_mention` in a body."""
+    from test_server import _unsound
+
+    mid = seed(store, prompts)
+    call(store, prompts, "POST", "/projects/m/amendments",
+         {"in_response_to": mid, "slice": "listings", "entries": [
+             {"layer": "S", "title": "mentions", "derives_from": ["A-01"],
+              "body": "Unlike S-01, this one sorts."}]})
+    _unsound(store, prompts, mid)
+
+
+def test_no_params_unchanged(store, prompts):
+    _mixed(store, prompts)
+    out = _gates(store, prompts)
+    assert {"findings", "cosmetic", "slice_findings", "sound", "complete"} <= set(out)
+    assert "counts" not in out
+
+
+def test_summary_counts_report_only(store, prompts):
+    _mixed(store, prompts)
+    full = _gates(store, prompts)
+    out = _gates(store, prompts, "?summary=true")
+    blocking = [f for f in full["findings"] if f["kind"] in service._BLOCKING]
+    assert blocking and out["findings"] == blocking
+    rest = [f["kind"] for f in full["findings"] + full["cosmetic"]
+            if f["kind"] not in service._BLOCKING]
+    assert rest and out["counts"] == {k: rest.count(k) for k in set(rest)}
+    assert out["cosmetic"] == []
+    assert (out["sound"], out["complete"]) == (full["sound"], full["complete"])
+
+
+def test_kinds_opt_in_full(store, prompts):
+    _mixed(store, prompts)
+    out = _gates(store, prompts, "?summary=true&kinds=untested,unlinked_mention")
+    kinds = {f["kind"] for f in out["findings"] + out["cosmetic"]}
+    assert {"untested", "unlinked_mention"} <= kinds
+    assert "untested" not in out["counts"] and "unlinked_mention" not in out["counts"]
+    only = _gates(store, prompts, "?kinds=untested")
+    assert {f["kind"] for f in only["findings"]} == {"untested"} and only["cosmetic"] == []
+
+
+def test_scope_slice_and_layer(store, prompts):
+    _mixed(store, prompts)
+    full = _gates(store, prompts)
+    by_layer = _gates(store, prompts, "?scope=S")
+    assert by_layer["findings"] and all(f["id"].startswith("S") for f in by_layer["findings"])
+    assert by_layer["sound"] == full["sound"]  # verdicts stay project-wide
+    graph, manifest = store.load_graph("m"), store.load_manifest("m")
+    in_slice = _gates(store, prompts, "?scope=listings")
+    assert all(manifest.slice_of(parse(f["id"])) == "listings" for f in in_slice["findings"])
+    status, _ = call(store, prompts, "GET", "/projects/m/gates?scope=nowhere")
+    assert status == 400

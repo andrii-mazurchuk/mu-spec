@@ -1798,11 +1798,42 @@ def get_waves(store: ProjectStore, project: str) -> dict:
     }
 
 
-def check_gates(store: ProjectStore, project: str) -> dict:
-    return {
-        "project": project,
-        **_gate_report(store.load_graph(project), store.load_manifest(project)),
-    }
+def check_gates(store: ProjectStore, project: str, query: dict | None = None) -> dict:
+    """The gate report (R-Q5). `scope` (a slice or a layer letter) narrows the
+    lists; `sound`/`complete`/`clean` stay project-wide, so a scoped read
+    can never hide a blocker. `summary=true` keeps blocking findings in full
+    and counts the rest; `kinds` names kinds to return in full."""
+    query = query or {}
+    graph, manifest = store.load_graph(project), store.load_manifest(project)
+    report = _gate_report(graph, manifest)
+    scope = query.get("scope")
+    if scope:
+        if scope in ALL_LAYERS:
+            keep = lambda f: f["id"].startswith(scope)  # noqa: E731
+        elif scope in manifest.slices:
+            keep = lambda f: manifest.slice_of(parse(f["id"])) == scope  # noqa: E731
+            report["slice_findings"] = [f for f in report["slice_findings"] if f["slice"] == scope]
+        else:
+            raise ServiceError(f"'scope' must be a layer {ALL_LAYERS} or a slice: {sorted(manifest.slices)}")
+        for name in ("findings", "cosmetic"):
+            report[name] = [f for f in report[name] if keep(f)]
+    kinds = set(_csv(query.get("kinds")))
+    summary = str(query.get("summary", "")).lower() in ("true", "1", "yes")
+    if summary:
+        counts: dict[str, int] = {}
+        for name in ("findings", "cosmetic"):
+            full = []
+            for f in report[name]:
+                if f["kind"] in _BLOCKING or f["kind"] in kinds:
+                    full.append(f)
+                else:
+                    counts[f["kind"]] = counts.get(f["kind"], 0) + 1
+            report[name] = full
+        report["counts"] = counts
+    elif kinds:
+        for name in ("findings", "cosmetic"):
+            report[name] = [f for f in report[name] if f["kind"] in kinds]
+    return {"project": project, **report}
 
 
 # -- 5. retrieve the final layer, for producing code ------------------------
