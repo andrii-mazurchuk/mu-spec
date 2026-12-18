@@ -243,3 +243,68 @@ def test_worst_case_under_new_caps_fits_without_refusal(store, prompts):
             out = service.get_context(store, None, "m", qs)
             assert len(service.json.dumps(out)) <= service.CONTEXT_CEILING, (ident, qs)
     assert service.get_context(store, None, "m", {"ids": hub})["reduced"]["importers"]["count"] == 200
+
+
+# -- MS-14: optional relations and marks ---------------------------------------
+
+
+def test_tests_rows_say_what_they_judge_and_whether_implemented(store, prompts):
+    """`scenarios` (R-Q14) is the tests relation with two fields, not a
+    second copy of it."""
+    _, _, t1 = _column(store, prompts)
+    (row,) = ctx(store, prompts, "?ids=S-01&relations=tests")["relations"]["tests"]
+    assert row["id"] == t1 and row["judges"] == "S-01" and row["implemented"] is False
+
+
+def test_untested_relation(store, prompts):
+    s2, s3, _ = _column(store, prompts)
+    out = ctx(store, prompts, f"?ids=S-01,{s2},{s3}&relations=untested")
+    assert [r["id"] for r in out["relations"]["untested"]] == [s2, s3]
+
+
+def test_open_issues_relation(store, prompts):
+    _column(store, prompts)
+    call(store, prompts, "POST", "/projects/m/issues",
+         {"target": "S-01", "kind": "additive", "claim": "c", "raised_by": "x"})
+    call(store, prompts, "POST", "/projects/m/issues",
+         {"target": "B-01", "kind": "additive", "claim": "elsewhere", "raised_by": "x"})
+    rows = ctx(store, prompts, "?ids=S-01&relations=open_issues")["relations"]["open_issues"]
+    assert [(r["id"], r["target"]) for r in rows] == [("iss-0001", "S-01")]
+    assert "open_issues" not in ctx(store, prompts, "?ids=S-01")["relations"]  # opt-in
+
+
+def test_serves_and_comments_match_review_layer(store, prompts):
+    """D21: review_layer's read is parents at title (serves) plus comments."""
+    from test_server import post
+
+    seed(store, prompts)
+    post(store, prompts, "comment", "why an index?", targets=["A-01"])
+    out = ctx(store, prompts, "?ids=A-01&relations=parents,comments&detail=header,parents:title")
+    _, review = call(store, prompts, "GET", "/projects/m/review?layer=A")
+    (row,) = review["entries"]
+    assert [p["id"] for p in out["relations"]["parents"]] == [
+        d["id"] for d in row["derives_from_titles"]]
+    assert [p["title"] for p in out["relations"]["parents"]] == [
+        d["title"] for d in row["derives_from_titles"]]
+    assert out["relations"]["comments"] == row["comments"]
+
+
+def test_outdated_marker_line(store, prompts):
+    mid = seed(store, prompts)
+    (s2,) = _amend(store, prompts, mid, {"layer": "S", "title": "uses S-01",
+                                         "derives_from": ["A-01"], "depends_on": ["S-01"]})
+    (a2,) = _amend(store, prompts, mid, {"layer": "A", "title": "index v2",
+                                         "derives_from": ["B-01"], "supersedes": "A-01"})
+    out = ctx(store, prompts, f"?ids=S-01,{s2}&detail=header&relations=")
+    marks = {r["id"]: (r.get("stranded_by"), r.get("outdated")) for r in out["target"]}
+    # Both derive from the retired A-01, so both are stranded; neither is
+    # merely outdated.
+    assert marks["S-01"] == ({"A-01": a2}, None)
+    # A fresh S under the live head, importing a stranded one, is outdated.
+    (s3,) = _amend(store, prompts, mid, {"layer": "S", "title": "late",
+                                         "derives_from": [a2], "depends_on": ["S-01"]})
+    (row,) = ctx(store, prompts, f"?ids={s3}&detail=header&relations=")["target"]
+    assert row["outdated"] == "root S-01, via S-01"
+    assert "stranded_by" not in row
+    plain = ctx(store, prompts, "?ids=B-01&detail=header&relations=")["target"][0]
+    assert "outdated" not in plain and "stranded_by" not in plain

@@ -536,8 +536,15 @@ def _tools() -> list[dict[str, Any]]:
             "is the author read: parents (body), dependencies (signature: "
             "the Imports/Errors lines and the unindented declaration lines "
             "of each fence), importers, tests and children (header). "
-            "Opt-in: same-slice siblings (header) and ancestors above the "
-            "parents (id + title). An entry appears once, under "
+            "Opt-in: same-slice siblings (header), ancestors above the "
+            "parents (id + title), `untested` (target S with no test), "
+            "`open_issues` (issue headers against the targets) and "
+            "`comments`. A test row says what it `judges` and whether it is "
+            "`implemented`. Any entry under a correction carries "
+            "`stranded_by` (retired id -> live head) or `outdated` "
+            "(\"root X, via Y\"). A reviewer's read is "
+            "`relations=parents,comments&detail=header,parents:title`. "
+            "An entry appears once, under "
             "the first of those; an edge into a retired id shows its live "
             "head with `edge_points_at`. Raise a level with "
             "`detail=<relation>:<level>` pairs beside the target's level, "
@@ -1848,7 +1855,8 @@ def _handle(
             )
 
         if name == "context":
-            return 200, JSON, json.dumps(service.get_context(store, issues, project, query))
+            return 200, JSON, json.dumps(
+                service.get_context(store, issues, project, query, inbox))
 
         if name == "insights":
             return (
