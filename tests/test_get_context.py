@@ -184,7 +184,7 @@ def test_target_over_ceiling_steps_down_with_get_entry_hint(store, prompts, monk
 
     mid = seed(store, prompts)
     (big,) = _amend(store, prompts, mid, {"layer": "S", "title": "huge", "derives_from": ["A-01"],
-                                          "body": "x" * 5000 + "\n```py\nY = 2\n```"})
+                                          "body": "x" * 4900 + "\n```py\nY = 2\n```"})
     monkeypatch.setattr(service, "CONTEXT_CEILING", 3_000)
     out = ctx(store, prompts, f"?ids={big}&relations=")
     assert out["reduced"]["target"]["asked"] == "body"
@@ -224,20 +224,20 @@ def test_every_default_reply_under_ceiling_on_fixture(store, prompts):
 
 
 def test_worst_case_under_new_caps_fits_without_refusal(store, prompts):
-    """Everything at the new HARD caps (S body 20k, A 10k, titles 300) and a
-    fan-in no rule bounds: 200 importers of one S, all in one slice. Every
+    """Everything at the HARD caps (S and A body 5k, titles 160; MS-20) and
+    a fan-in no rule bounds: 200 importers of one S, all in one slice. Every
     default read, and a raised one, fits under the ceiling."""
     from mu_spec import service
 
     mid = seed(store, prompts)
-    title = "t" * 300
+    title = "t" * 160
     (a2,) = _amend(store, prompts, mid, {"layer": "A", "title": title,
-                                         "derives_from": ["B-01"], "body": "a" * 10_000})
+                                         "derives_from": ["B-01"], "body": "a" * 5_000})
     (hub,) = _amend(store, prompts, mid, {"layer": "S", "title": title, "derives_from": [a2],
-                                          "body": "s" * 19_000 + "\n```py\nHUB = 1\n```"})
+                                          "body": "s" * 4_950 + "\n```py\nHUB = 1\n```"})
     fans = _amend(store, prompts, mid, *[
         {"layer": "S", "title": title, "derives_from": [a2], "depends_on": [hub],
-         "body": "f" * 19_000 + f"\n```py\nF{n} = 1\n```"} for n in range(200)])
+         "body": "f" * 4_950 + f"\n```py\nF{n} = 1\n```"} for n in range(200)])
     for ident in [hub, fans[0], a2, "B-01", "I-01"]:
         for qs in ({"ids": ident}, {"ids": ident, "detail": "body,importers:body,siblings:body"}):
             out = service.get_context(store, None, "m", qs)
