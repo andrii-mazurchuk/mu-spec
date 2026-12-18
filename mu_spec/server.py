@@ -914,10 +914,16 @@ def _tools() -> list[dict[str, Any]]:
             "`retired_mention` (a live body citing a retired id; tickets "
             "render it `S-02 (was S-01)`) and `unlinked_mention` (a body "
             "naming an id it has no edge to). Neither counts against "
-            "`complete`, and neither needs a re-issue.",
+            "`complete`, and neither needs a re-issue. "
+            "`summary=true` returns the blocking findings in full and every "
+            "other kind as `counts` per kind; `kinds` (comma list) returns "
+            "the named kinds in full (with summary: as well as the blocking "
+            "ones). `scope` (a slice, or a layer letter I|B|A|S|T) narrows "
+            "the lists; `sound`/`complete`/`clean` always describe the whole "
+            "project.",
             "GET",
             "/projects/{project}/gates",
-            {"project": s},
+            {"project": s, "summary": {"type": "boolean"}, "kinds": s, "scope": s},
             ("project",),
         ),
         tool(
@@ -1913,7 +1919,7 @@ def _handle(
             return 200, JSON, json.dumps(service.get_waves(store, project))
 
         if name == "gates":
-            return 200, JSON, json.dumps(service.check_gates(store, project))
+            return 200, JSON, json.dumps(service.check_gates(store, project, query))
 
         if name == "entry":
             return (
