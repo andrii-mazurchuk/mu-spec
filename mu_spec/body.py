@@ -156,12 +156,31 @@ def _imports_line(rest: str, problems: list[str]) -> list[Import]:
     for item in rest.split(";"):
         head, _, tail = item.strip().partition(" ")
         target = _target(head)
+        if target is None:
+            # MS-22 (E-Q7): a bare group of names, target "" -- the names a
+            # dependency's fence defines; mu-spec finds which one.
+            bare = tuple(n.strip() for n in item.split(","))
+            if item.strip() and all(_NAME.match(n) for n in bare):
+                out.append(Import("", bare))
+            else:
+                problems.append(f"malformed Imports item: {item.strip()!r}")
+            continue
         names = tuple(n.strip() for n in tail.split(","))
-        if target is None or not tail.strip() or not all(_NAME.match(n) for n in names):
+        if not tail.strip() or not all(_NAME.match(n) for n in names):
             problems.append(f"malformed Imports item: {item.strip()!r}")
             continue
         out.append(Import(target, names))
     return out
+
+
+def fence_text(body: str) -> str:
+    """Every code fence's contents, any language, joined."""
+    return "\n".join(_FENCE_SPLIT.split(body or "")[1::2])
+
+
+def defines(body: str, name: str) -> bool:
+    """MS-22's name rule: `name` is a whole token inside one of the fences."""
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", fence_text(body)) is not None
 
 
 def _list_line(lines, label, valid, problems) -> tuple[str, ...]:

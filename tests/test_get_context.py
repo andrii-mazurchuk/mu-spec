@@ -245,6 +245,19 @@ def test_worst_case_under_new_caps_fits_without_refusal(store, prompts):
     assert service.get_context(store, None, "m", {"ids": hub})["reduced"]["importers"]["count"] == 200
 
 
+def test_importer_row_says_what_it_uses(store, prompts):
+    """MS-22, grilling Q9: an importer row is a header plus the target's
+    names that importer imports."""
+    mid = seed(store, prompts)
+    (prod,) = _amend(store, prompts, mid, {"layer": "S", "title": "producer", "derives_from": ["A-01"],
+                                           "body": "```py\nclass Index: ...\nLIMIT = 1\n```"})
+    (user,) = _amend(store, prompts, mid, {"layer": "S", "title": "user", "derives_from": ["A-01"],
+                                           "depends_on": [prod],
+                                           "body": "Imports: Index\n\n```py\nY = 1\n```"})
+    (row,) = ctx(store, prompts, f"?ids={prod}&relations=importers")["relations"]["importers"]
+    assert row["id"] == user and row["uses"] == ["Index"]
+
+
 # -- MS-14: optional relations and marks ---------------------------------------
 
 

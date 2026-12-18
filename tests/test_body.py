@@ -52,6 +52,14 @@ def test_malformed_items_become_problems_and_are_skipped():
     assert len(facts.problems) == 5
 
 
+def test_names_only_imports_group():
+    """MS-22 (E-Q7): `Imports: Name, Name; pkg.mod Name` -- a bare group
+    names what the dependencies define; mu-spec finds which one."""
+    facts = parse("Imports: Index, Payment; dark.record RunRegion\n\nProse.", SPEC)
+    assert facts.imports == (Import("", ("Index", "Payment")), Import("dark.record", ("RunRegion",)))
+    assert facts.problems == ()
+
+
 def test_an_empty_imports_line_imports_nothing():
     facts = parse("Imports:\n\nbody", SPEC)
     assert facts.imports_line_present and facts.imports == () and facts.problems == ()

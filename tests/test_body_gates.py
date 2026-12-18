@@ -233,13 +233,13 @@ def test_an_amendment_importing_without_the_edge_is_refused(store, prompts):
     mid = seed(store, prompts)
     status, payload = _amend(store, prompts, mid, {
         "layer": "S", "title": "b", "derives_from": ["A-01"],
-        "body": "Imports: S-01 Index"})
+        "body": "Imports: S-01 X"})  # seed's S-01 defines X (MS-22 name rule)
     assert status == 409 and payload["admitted"] is False
     assert payload["findings"][0]["kind"] == BAD_IMPORT
 
     status, payload = _amend(store, prompts, mid, {
         "layer": "S", "title": "b", "derives_from": ["A-01"],
-        "depends_on": ["S-01"], "body": "Imports: S-01 Index"})
+        "depends_on": ["S-01"], "body": "Imports: S-01 X"})
     assert status == 200 and payload["admitted"] is True
 
 
@@ -376,6 +376,55 @@ def test_epoch1_keeps_no_imports_line_report():
     # The same gap on a new entry is missing_section, not no_imports_line.
     g2 = _graph(_s("S-01", "Imports:\n\n" + FENCE), _new(_s("S-02", FENCE, depends_on="S-01")))
     assert _ids(imports(g2), NO_IMPORTS_LINE) == []
+
+
+# -- MS-22: the name rule (G-Q3) ------------------------------------------------
+
+
+from mu_spec.gates import IMPORTS_ID, NAMES_EPOCH, imports as imports_gate  # noqa: E402
+
+
+def _named(entry):
+    return dataclasses.replace(entry, rules=NAMES_EPOCH)
+
+
+PRODUCER = "```py\nclass Index:\n    pass\nLIMIT = 600\n```"
+
+
+def test_name_rule_blocks_unknown_name():
+    g = _graph(_named(_s("S-01", PRODUCER)),
+               _named(_s("S-02", "Imports: Index, Ghost\n\n" + FENCE, depends_on="S-01")))
+    found = imports_gate(g)
+    assert _ids(found, BAD_IMPORT) == ["S-02"]
+    assert "Ghost" in _detail(found, BAD_IMPORT) and "Index" not in _detail(found, BAD_IMPORT)
+
+
+def test_name_rule_whole_token():
+    # `Ind` is a prefix of `Index`, not a token of the producer's fence.
+    g = _graph(_named(_s("S-01", PRODUCER)),
+               _named(_s("S-02", "Imports: Ind\n\n" + FENCE, depends_on="S-01")))
+    assert _ids(imports_gate(g), BAD_IMPORT) == ["S-02"]
+    ok = _graph(_named(_s("S-01", PRODUCER)),
+                _named(_s("S-02", "Imports: LIMIT\n\n" + FENCE, depends_on="S-01")))
+    assert _ids(imports_gate(ok), BAD_IMPORT) == []
+
+
+def test_id_in_new_imports_is_reported_not_refused():
+    g = _graph(_named(_s("S-01", PRODUCER)),
+               _named(_s("S-02", "Imports: S-01 Index\n\n" + FENCE, depends_on="S-01")))
+    found = imports_gate(g)
+    assert _ids(found, IMPORTS_ID) == ["S-02"] and _ids(found, BAD_IMPORT) == []
+    assert IMPORTS_ID not in service._BLOCKING
+
+
+def test_epoch1_id_form_unchanged():
+    """An old body's id-form import runs the old edge rule, and a bare name
+    in an old body is not checked by the name rule."""
+    g = _graph(_s("S-01", PRODUCER), _s("S-02", "Imports: S-01 Index\n\n" + FENCE))
+    assert _ids(imports_gate(g), BAD_IMPORT) == ["S-02"]  # no edge: old rule
+    assert _ids(imports_gate(g), IMPORTS_ID) == []
+    old_bare = _graph(_s("S-01", PRODUCER), _s("S-02", "Imports: Ghost\n\n" + FENCE, depends_on="S-01"))
+    assert _ids(imports_gate(old_bare), BAD_IMPORT) == []
 
 
 def test_missing_section_blocks_an_amendment(store, prompts):
