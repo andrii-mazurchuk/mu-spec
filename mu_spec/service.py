@@ -1342,9 +1342,15 @@ CONTEXT_RELATIONS = {
     "ancestors": "title",
 }
 CONTEXT_LEVELS = ENTRY_VIEWS + ("signature", "title")
-# D7: one reply, never paged. Past this the read is refused with what would
-# have come back, so the caller narrows instead of truncating blind.
+# One reply, never paged, never refused (Andrey 12-18, replacing D7's
+# refusal; to be reviewed). A part that does not fit steps down this ladder
+# and the reply's `reduced` block says how far. Fan-in is unbounded by any
+# rule, so a refusing ceiling fired even on corpora cut to the new caps.
 CONTEXT_CEILING = 60_000
+CONTEXT_STEPS = ("body", "interface", "signature", "header", "title", "ids", "count")
+# Room kept for the envelope, `reduced` and each relation's empty list.
+_CONTEXT_SLACK = 400
+_PER_RELATION_SLACK = 120
 
 
 def _context_detail(raw: Any) -> tuple[str, dict[str, str]]:
@@ -1366,7 +1372,9 @@ def _context_detail(raw: Any) -> tuple[str, dict[str, str]]:
 
 
 def _relations(graph: Graph, manifest: Manifest, targets: list[Identifier],
-               wanted: list[str], levels: dict[str, str]) -> dict[str, list[dict]]:
+               wanted: list[str]) -> dict[str, list[tuple[Identifier, Identifier | None]]]:
+    """Each wanted relation's (id, retired id its edge points at), deduped
+    in precedence order. Rendering, and the budget, happen in get_context."""
     tset = set(targets)
 
     def live(ids):
@@ -1395,21 +1403,32 @@ def _relations(graph: Graph, manifest: Manifest, targets: list[Identifier],
             (a, None) for a in graph.ancestors(t) if a not in above)
 
     seen = set(tset)
-    out: dict[str, list[dict]] = {}
+    out: dict[str, list[tuple[Identifier, Identifier | None]]] = {}
     for name in CONTEXT_RELATIONS:  # precedence order
         if name not in wanted:
             continue
-        rows = []
+        out[name] = []
         for ident, via in found.get(name, []):
             if ident in seen or graph.get(ident) is None:
                 continue
             seen.add(ident)
-            row = _at_detail(graph.get(ident), graph, manifest, levels[name])
-            if via is not None:
-                row["edge_points_at"] = str(via)
-            rows.append(row)
-        out[name] = rows
+            out[name].append((ident, via))
     return out
+
+
+def _fit(render, level: str, budget: int, floor: str) -> tuple[list[dict], str]:
+    """The highest level from `level` down whose rows fit `budget`. `floor`
+    is where it stops trying: the target stops at ids and is returned
+    whatever it costs (its ids came from the caller); a relation can step
+    all the way to `count`, which returns no rows."""
+    steps = CONTEXT_STEPS[CONTEXT_STEPS.index(level):CONTEXT_STEPS.index(floor) + 1]
+    for step in steps:
+        if step == "count":
+            return [], step
+        rows = render(step)
+        if step == floor or len(json.dumps(rows)) <= budget:
+            return rows, step
+    return [], floor  # unreachable: the loop returns at the floor
 
 
 CONTEXT_HINT = (
@@ -1462,7 +1481,9 @@ def get_context(
             "hint": CONTEXT_HINT,
         }
 
-    target: list[dict] = []
+    # Target items: a stub dict for a retired id (always sent as is), or
+    # (id, extra fields) to render at whatever level fits.
+    items: list[dict | tuple[Identifier, dict]] = []
     missing: list[str] = []
     if ids:
         seen: set[Identifier] = set()
@@ -1478,43 +1499,57 @@ def get_context(
                 continue
             if graph.superseded_by(ident) is not None:
                 head = live_successor(graph, ident)
-                target.append({"id": str(ident), "title": entry.display_title,
-                               "superseded_by": str(graph.superseded_by(ident)),
-                               "live_head": str(head), "stub": True})
-                if head in seen:
-                    continue
-                seen.add(head)
-                target.append({**_at_detail(graph.get(head), graph, manifest, detail),
-                               "requested_as": str(ident)})
-                continue
-            if ident not in seen:
+                items.append({"id": str(ident), "title": entry.display_title,
+                              "superseded_by": str(graph.superseded_by(ident)),
+                              "live_head": str(head), "stub": True})
+                if head not in seen:
+                    seen.add(head)
+                    items.append((head, {"requested_as": str(ident)}))
+            elif ident not in seen:
                 seen.add(ident)
-                target.append(_at_detail(entry, graph, manifest, detail))
+                items.append((ident, {}))
     else:
         for entry in live:
             if layer and entry.id.layer != layer:
                 continue
             if slice_name and manifest.slice_of(entry.id) != slice_name:
                 continue
-            target.append(_at_detail(entry, graph, manifest, detail))
-    targets = [parse(r["id"]) for r in target if not r.get("stub")]
-    out: dict[str, Any] = {
-        "project": project, "detail": detail, "target": target,
-        "relations": _relations(graph, manifest, targets, wanted, levels),
-    }
+            items.append((entry.id, {}))
+
+    def row(ident: Identifier, level: str, extra: dict) -> dict:
+        base = ({"id": str(ident)} if level == "ids"
+                else _at_detail(graph.get(ident), graph, manifest, level))
+        return {**base, **extra}
+
+    out: dict[str, Any] = {"project": project, "detail": detail, "target": [],
+                           "relations": {}}
     if missing:
         out["missing"] = missing
-    size = len(json.dumps(out))
-    if size > CONTEXT_CEILING:
-        counts = ", ".join(
-            f"{name} {len(rows)} ({len(json.dumps(rows))} chars)"
-            for name, rows in out["relations"].items() if rows)
-        raise ServiceError(
-            f"reply would be {size} chars, over the {CONTEXT_CEILING} ceiling: "
-            f"target {len(target)} ({len(json.dumps(target))} chars)"
-            + (f", {counts}" if counts else "")
-            + ". Narrow it: fewer ids, a slice= with layer=, detail=header "
-            "(or detail=<relation>:header), or relations= naming only what you need.")
+    budget = (CONTEXT_CEILING - len(json.dumps(out)) - _CONTEXT_SLACK
+              - _PER_RELATION_SLACK * len(wanted))
+    reduced: dict[str, dict] = {}
+
+    target, given = _fit(
+        lambda lv: [i if isinstance(i, dict) else row(i[0], lv, i[1]) for i in items],
+        detail, budget, "ids")
+    out["target"] = target
+    budget -= len(json.dumps(target))
+    if given != detail:
+        reduced["target"] = {"asked": detail, "given": given, "count": len(target),
+                             "hint": "get_entry returns one entry's full body"}
+
+    found = _relations(graph, manifest, [i[0] for i in items if not isinstance(i, dict)], wanted)
+    for name, pairs in found.items():
+        extra = lambda via: {"edge_points_at": str(via)} if via is not None else {}  # noqa: E731
+        rows, given = _fit(
+            lambda lv: [row(i, lv, extra(v)) for i, v in pairs],
+            levels[name], max(budget, 0), "count")
+        out["relations"][name] = rows
+        budget -= len(json.dumps(rows))
+        if given != levels[name]:
+            reduced[name] = {"asked": levels[name], "given": given, "count": len(pairs)}
+    if reduced:
+        out["reduced"] = reduced
     return out
 
 

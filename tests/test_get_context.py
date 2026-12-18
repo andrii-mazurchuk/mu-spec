@@ -158,15 +158,41 @@ def test_retired_parent_reads_as_its_live_head(store, prompts):
     assert parent["id"] == a2 and parent["edge_points_at"] == "A-01"
 
 
-def test_ceiling_refusal_names_selector(store, prompts, monkeypatch):
+def test_over_ceiling_steps_down_never_refuses(store, prompts, monkeypatch):
+    """Andrey 12-18: a refusal is a failure. What does not fit steps down
+    and `reduced` says how far."""
     from mu_spec import service
 
+    s2, _, t1 = _column(store, prompts)
+    monkeypatch.setattr(service, "CONTEXT_CEILING", 1_800)
+    out = ctx(store, prompts, "?ids=S-01")
+    assert len(service.json.dumps(out)) <= 1_800
+    assert out["target"][0]["id"] == "S-01"
+    red = out["reduced"]
+    assert set(red) <= set(service.CONTEXT_RELATIONS) | {"target"}
+    for name, step in red.items():
+        assert service.CONTEXT_STEPS.index(step["given"]) > service.CONTEXT_STEPS.index(step["asked"])
+        if step["given"] == "count":
+            assert out["relations"][name] == [] and step["count"] >= 1
+
+
+def test_target_over_ceiling_steps_down_with_get_entry_hint(store, prompts, monkeypatch):
+    from mu_spec import service
+
+    mid = seed(store, prompts)
+    (big,) = _amend(store, prompts, mid, {"layer": "S", "title": "huge", "derives_from": ["A-01"],
+                                          "body": "x" * 5000 + "\n```py\nY = 2\n```"})
+    monkeypatch.setattr(service, "CONTEXT_CEILING", 3_000)
+    out = ctx(store, prompts, f"?ids={big}&relations=")
+    assert out["reduced"]["target"]["asked"] == "body"
+    assert out["reduced"]["target"]["given"] == "interface"
+    assert "get_entry" in out["reduced"]["target"]["hint"]
+    assert out["target"][0]["interface"] == "```py\nY = 2\n```"
+
+
+def test_no_reduced_block_when_it_fits(store, prompts):
     _column(store, prompts)
-    monkeypatch.setattr(service, "CONTEXT_CEILING", 300)
-    status, out = call(store, prompts, "GET", "/projects/m/context?ids=S-01")
-    assert status == 400
-    assert "ceiling" in out["error"] and "detail=" in out["error"]
-    assert "parents" in out["error"]  # the per-relation counts
+    assert "reduced" not in ctx(store, prompts, "?ids=S-01")
 
 
 def test_every_default_reply_under_ceiling_on_fixture(store, prompts):
@@ -192,3 +218,25 @@ def test_every_default_reply_under_ceiling_on_fixture(store, prompts):
     for entry in store.load_graph("m").entries():
         out = service.get_context(store, None, "m", {"ids": str(entry.id)})
         assert len(service.json.dumps(out)) <= service.CONTEXT_CEILING, entry.id
+
+
+def test_worst_case_under_new_caps_fits_without_refusal(store, prompts):
+    """Everything at the new HARD caps (S body 20k, A 10k, titles 300) and a
+    fan-in no rule bounds: 200 importers of one S, all in one slice. Every
+    default read, and a raised one, fits under the ceiling."""
+    from mu_spec import service
+
+    mid = seed(store, prompts)
+    title = "t" * 300
+    (a2,) = _amend(store, prompts, mid, {"layer": "A", "title": title,
+                                         "derives_from": ["B-01"], "body": "a" * 10_000})
+    (hub,) = _amend(store, prompts, mid, {"layer": "S", "title": title, "derives_from": [a2],
+                                          "body": "s" * 19_000 + "\n```py\nHUB = 1\n```"})
+    fans = _amend(store, prompts, mid, *[
+        {"layer": "S", "title": title, "derives_from": [a2], "depends_on": [hub],
+         "body": "f" * 19_000 + f"\n```py\nF{n} = 1\n```"} for n in range(200)])
+    for ident in [hub, fans[0], a2, "B-01", "I-01"]:
+        for qs in ({"ids": ident}, {"ids": ident, "detail": "body,importers:body,siblings:body"}):
+            out = service.get_context(store, None, "m", qs)
+            assert len(service.json.dumps(out)) <= service.CONTEXT_CEILING, (ident, qs)
+    assert service.get_context(store, None, "m", {"ids": hub})["reduced"]["importers"]["count"] == 200
