@@ -1335,12 +1335,17 @@ CONTEXT_RELATIONS = {
     # Signature, not interface (Andrey 12-18, option b): whole fences of S
     # neighbours refused 20-47% of real S reads at the ceiling.
     "dependencies": "signature",
-    "importers": "signature",
-    "children": "interface",
+    # Header: fan-in is unbounded, and what an author changing the target
+    # needs is who imports it (+ the names they use, after MS-22).
+    "importers": "header",
+    "children": "header",
     "tests": "header",
     "siblings": "header",
     "ancestors": "title",
 }
+# With no `relations`: the author read (entry-size grilling Q8, 12-18).
+# Siblings and ancestors are opt-in.
+CONTEXT_DEFAULT_RELATIONS = ("parents", "dependencies", "importers", "tests", "children")
 CONTEXT_LEVELS = ENTRY_VIEWS + ("signature", "title")
 # One reply, never paged, never refused (Andrey 12-18, replacing D7's
 # refusal; to be reviewed). A part that does not fit steps down this ladder
@@ -1446,7 +1451,7 @@ def get_context(
     selector it is the overview: counts, never entries (R-Q16, R-Q18)."""
     detail, levels = _context_detail(query.get("detail"))
     raw_rel = query.get("relations")
-    wanted = (list(CONTEXT_RELATIONS) if raw_rel is None
+    wanted = (list(CONTEXT_DEFAULT_RELATIONS) if raw_rel is None
               else [] if str(raw_rel).strip().lower() in ("", "none", "[]")
               else _csv(raw_rel))
     unknown = [r for r in wanted if r not in CONTEXT_RELATIONS]
