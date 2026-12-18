@@ -92,6 +92,12 @@ NO_IMPORTS_LINE = "no_imports_line"
 # entries keep `no_imports_line` as a report (grandfathered).
 MISSING_SECTION = "missing_section"
 SECTIONS_EPOCH = 4
+# MS-22, entries at NAMES_EPOCH or later: every Imports name (bare or
+# id-form) is a whole token in a fence of a depends_on entry, else
+# `bad_import`. An id inside a new Imports line is `imports_id`, reported
+# only (D27): the body cites names, the id lives in depends_on.
+NAMES_EPOCH = 5
+IMPORTS_ID = "imports_id"
 INTERFACE_NONE = "Interface: none"
 # Two entries supersede the same id. Refused at write time, reported after.
 TWO_SUCCESSORS = "two_successors"
@@ -457,9 +463,36 @@ def imports(graph: Graph, read: Reader = strict_imports) -> list[Finding]:
                     f"imports {names} from {target}{now} but does not depend on "
                     f"it -- add {carried} to depends_on"
                 )
+        if entry.rules >= NAMES_EPOCH:
+            deps = [graph.get(d) for d in entry.depends_on if graph.get(d) is not None]
+            ids_cited = []
+            for item in items:
+                if item.target and _MODULE_TARGET(item.target):
+                    continue  # a module path: slice_gates.module_gates
+                if item.target:
+                    ids_cited.append(item.target)
+                for name in item.names:
+                    if not any(body.defines(d.body, name) for d in deps):
+                        where = ", ".join(str(d.id) for d in deps) or "none"
+                        problems.append(
+                            f"{name} is in no code fence of its dependencies ({where}) -- "
+                            "depend on the entry that defines it, or drop the name")
+            if ids_cited:
+                findings.append(Finding(
+                    IMPORTS_ID, entry.id,
+                    f"Imports cites {', '.join(ids_cited)} -- write the names only; "
+                    "the dependency lives in depends_on"))
         if problems:
             findings.append(Finding(BAD_IMPORT, entry.id, "; ".join(problems)))
     return findings
+
+
+def _MODULE_TARGET(target: str) -> bool:
+    try:
+        parse(target)
+        return False
+    except InvalidIdentifier:
+        return True
 
 
 def two_successors(graph: Graph) -> list[Finding]:

@@ -35,6 +35,7 @@ from mu_spec.gates import (
     BAD_IMPORT,
     DEPENDENCY_CYCLE,
     MISSING_SECTION,
+    NAMES_EPOCH,
     ORPHAN,
     SECTIONS_EPOCH,
     RETIRED_MENTION,
@@ -119,7 +120,8 @@ COSMETIC = (RETIRED_MENTION, UNLINKED_MENTION)
 # amendments bumps this, and the rule applies only to entries at or above the
 # epoch that introduced it (CLAUDE.md: every update is backward compatible).
 # 2: epochs exist (MS-01). 3: caps (MS-20). 4: required sections (MS-21).
-RULES_EPOCH = SECTIONS_EPOCH
+# 5: the Imports name rule (MS-22).
+RULES_EPOCH = NAMES_EPOCH
 # review_layer's default page size, under the 100k-character tool results
 # that clients refused (11-15).
 REVIEW_MAX_CHARS = 60_000
@@ -1269,10 +1271,27 @@ def _header(entry: Entry, graph: Graph, manifest: Manifest) -> dict:
     return header
 
 
-def _rendered(entry: Entry, manifest: Manifest) -> dict:
+def _rendered(entry: Entry, manifest: Manifest, graph: Graph | None = None) -> dict:
     """Facts mu-spec holds structurally, rendered on read rather than stated
-    in a body (E-Q10..E-Q12). `imports` stays empty until MS-22."""
+    in a body (E-Q10..E-Q12). `imports` (MS-22): each name the Imports line
+    names, with every dependency whose fence defines it (id None if none)."""
     out: dict[str, Any] = {"imports": []}
+    if graph is not None and entry.id.layer == SPEC:
+        facts = bodies.parse(entry.body, SPEC)
+        deps = [graph.get(d) for d in entry.depends_on if graph.get(d) is not None]
+        seen: set[tuple[str, str | None]] = set()
+        for item in facts.imports:
+            if item.target:
+                try:
+                    parse(item.target)
+                except InvalidIdentifier:
+                    continue  # a module path, not a dependency
+            for name in item.names:
+                hits = [str(d.id) for d in deps if bodies.defines(d.body, name)] or [None]
+                for hit in hits:
+                    if (name, hit) not in seen:
+                        seen.add((name, hit))
+                        out["imports"].append({"name": name, "id": hit})
     holders = sorted(p for p, ids in manifest.modules.items() if entry.id in ids)
     if entry.id.layer == TEST:
         out["file"] = holders[0] if holders else "unassigned"
@@ -1315,7 +1334,7 @@ def get_entry(
         if detail == "interface":
             view["interface"] = bodies.interface_text(entry.body, entry.id.layer)
     state = _change_state(graph)
-    view["rendered"] = _rendered(entry, manifest)
+    view["rendered"] = _rendered(entry, manifest, graph)
     view["outdated"] = state["outdated"].get(str(ident))
     stranded = state["stranded"].get(str(ident))
     view["stranded_by"] = stranded["stranded_by"] if stranded else None
@@ -1574,9 +1593,13 @@ def get_context(
                              "hint": "get_entry returns one entry's full body"}
 
     targets = [i[0] for i in items if not isinstance(i, dict)]
+    tids = {str(t) for t in targets}
 
     def extra(name: str, ident: Identifier, via: Identifier | None) -> dict:
         out_ = {"edge_points_at": str(via)} if via is not None else {}
+        if name == "importers":  # grilling Q9: the target's names it uses
+            out_["uses"] = [r["name"] for r in _rendered(graph.get(ident), manifest, graph)["imports"]
+                            if r["id"] in tids]
         if name == "tests":  # R-Q14 `scenarios`: what it judges, built yet?
             out_["judges"] = str(graph.parents(ident)[0]) if graph.parents(ident) else None
             out_["implemented"] = bool(manifest.implementers(ident))
@@ -1593,7 +1616,6 @@ def get_context(
             reduced[name] = {"asked": levels[name], "given": given, "count": len(pairs)}
 
     # Rows that are not entries: whole, then ids, then a count.
-    tids = {str(t) for t in targets}
     plain: dict[str, list[dict]] = {}
     if "untested" in wanted:
         plain["untested"] = [

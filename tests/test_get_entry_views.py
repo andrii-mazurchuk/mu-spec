@@ -9,7 +9,7 @@ from mu_spec.service import _header
 from test_server import call, prompts, seed, store  # noqa: F401  (fixtures)
 
 FENCE = "```ts\nexport const LIMIT = 600;\n```"
-S_BODY = f"Imports: S-01 thing\n\nProse.\n\n{FENCE}"
+S_BODY = f"Imports: S-01 X\n\nProse.\n\n{FENCE}"  # seed's S-01 defines X
 
 
 def amend(store, prompts, mid, entry):
