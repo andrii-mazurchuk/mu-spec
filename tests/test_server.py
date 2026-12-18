@@ -100,13 +100,35 @@ def seed(store, prompts):
                     {
                         "layer": layer,
                         "title": title,
-                        "body": f"body for {title}",
+                        "body": body_for(layer, title),
                         "derives_from": [parent],
                     }
                 ],
             },
         )
     return mid
+
+
+def body_for(layer, title, imports=False):
+    """A fixture body that meets MS-21: a new S carries a code fence, and an
+    `Imports:` line when it depends on something."""
+    if layer != "S":
+        return f"body for {title}"
+    return ("Imports:\n\n" if imports else "") + f"body for {title}\n\n```py\nX = 1\n```"
+
+
+def comply(entry):
+    """The same MS-21 sections, added to an amendment entry's own body: a
+    fence when it has none, an `Imports:` first line when it depends on
+    something and has none. Any other layer passes through untouched."""
+    if entry.get("layer") != "S":
+        return entry
+    body = entry.get("body", "")
+    if "```" not in body and "Interface: none" not in body.splitlines():
+        body = (body + "\n\n" if body else "") + "```py\nX = 1\n```"
+    if entry.get("depends_on") and not body.lstrip().startswith("Imports:"):
+        body = "Imports:\n\n" + body
+    return {**entry, "body": body}
 
 
 # -- the standard unit contract ---------------------------------------------
@@ -869,7 +891,7 @@ def _second_slice(store, prompts, mid, depends_on=None):
         entry = {
             "layer": layer,
             "title": title,
-            "body": f"body for {title}",
+            "body": body_for(layer, title, bool(depends_on)),
             "derives_from": [parent],
         }
         if layer == "S" and depends_on:
@@ -978,12 +1000,12 @@ def test_no_slice_context_is_issued_while_a_dependency_is_stale(store, prompts):
             "slice": "listings",
             "in_response_to": mid,
             "entries": [
-                {
+                comply({
                     "layer": "S",
                     "title": "Use a different index module",
                     "derives_from": ["A-01"],
                     "supersedes": "S-01",
-                }
+                })
             ],
         },
     )
@@ -1049,6 +1071,7 @@ def _spec_in(store, prompts, mid, slice_name, title, parent, depends_on=None):
     entry = {"layer": "S", "title": title, "derives_from": [parent]}
     if depends_on:
         entry["depends_on"] = depends_on
+    entry = comply(entry)
     return call(
         store,
         prompts,
@@ -1084,7 +1107,7 @@ def _two_columns(store, prompts):
                 "slice": "payouts",
                 "in_response_to": mid,
                 "entries": [
-                    {"layer": layer, "title": title, "derives_from": [parent]}
+                    comply({"layer": layer, "title": title, "derives_from": [parent]})
                 ],
             },
         )
@@ -1359,12 +1382,12 @@ def test_a_supersession_produces_a_write_set_and_a_read_set(store, prompts):
             "slice": "listings",
             "in_response_to": mid,
             "entries": [
-                {
+                comply({
                     "layer": "S",
                     "title": "a different index module",
                     "derives_from": ["A-01"],
                     "supersedes": "S-01",
-                }
+                })
             ],
         },
     )
@@ -1378,13 +1401,13 @@ def test_a_supersession_produces_a_write_set_and_a_read_set(store, prompts):
             "slice": "payouts",
             "in_response_to": mid,
             "entries": [
-                {
+                comply({
                     "layer": "S",
                     "title": "ledger reads the new index",
                     "derives_from": ["A-02"],
                     "depends_on": ["S-04"],
                     "supersedes": "S-03",
-                }
+                })
             ],
         },
     )
@@ -1410,12 +1433,12 @@ def test_planning_is_refused_while_the_graph_is_unsound(store, prompts):
             "slice": "listings",
             "in_response_to": mid,
             "entries": [
-                {
+                comply({
                     "layer": "S",
                     "title": "a different index module",
                     "derives_from": ["A-01"],
                     "supersedes": "S-01",
-                }
+                })
             ],
         },
     )
@@ -2183,7 +2206,7 @@ def column(store, prompts, mid, slice_name="listings"):
                 "slice": slice_name,
                 "in_response_to": mid,
                 "entries": [
-                    {"layer": layer, "title": title, "derives_from": [parent]}
+                    comply({"layer": layer, "title": title, "derives_from": [parent]})
                 ],
             },
         )
@@ -2281,7 +2304,7 @@ def test_a_split_that_would_create_a_cycle_is_refused(store, prompts):
             prompts,
             "POST",
             "/projects/m/amendments",
-            {"slice": "listings", "in_response_to": mid, "entries": [entry]},
+            {"slice": "listings", "in_response_to": mid, "entries": [comply(entry)]},
         )
         return payload["created"][0]
 

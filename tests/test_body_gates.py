@@ -23,7 +23,7 @@ from mu_spec.slice_gates import (
 )
 from mu_spec.storage import Manifest, Slice
 
-from test_server import call, prompts, seed, store  # noqa: F401  (fixtures)
+from test_server import call, comply, prompts, seed, store  # noqa: F401  (fixtures)
 
 
 def _s(ident, body="", depends_on="", supersedes=None, preserves=False):
@@ -226,7 +226,7 @@ def test_a_retired_successor_still_counts():
 
 def _amend(store, prompts, mid, entry):
     return call(store, prompts, "POST", "/projects/m/amendments",
-                {"slice": "listings", "in_response_to": mid, "entries": [entry]})
+                {"slice": "listings", "in_response_to": mid, "entries": [comply(entry)]})
 
 
 def test_an_amendment_importing_without_the_edge_is_refused(store, prompts):
@@ -326,3 +326,63 @@ def test_split_ownership_is_reported_but_leaves_the_graph_sound(store, prompts):
     report = service._gate_report(store.load_graph("m"), store.load_manifest("m"))
     assert report["sound"] is True
     assert {f["kind"] for f in report["findings"]} >= {SPLIT_OWNERSHIP}
+
+
+# -- MS-21: required sections (E-Q3, E-Q9 (c), G-Q3) ---------------------------
+
+
+import dataclasses  # noqa: E402
+
+from mu_spec.gates import MISSING_SECTION, NO_IMPORTS_LINE, SECTIONS_EPOCH, missing_sections  # noqa: E402
+
+FENCE = "```py\nX = 1\n```"
+
+
+def _new(entry):
+    return dataclasses.replace(entry, rules=SECTIONS_EPOCH)
+
+
+def _graph(*entries):
+    return Graph([Entry(id=parse("I-01")), Entry(id=parse("B-01"), derives_from=(parse("I-01"),)),
+                  Entry(id=parse("A-01"), derives_from=(parse("B-01"),)), *entries])
+
+
+def test_new_s_without_imports_refused_when_depends():
+    g = _graph(_new(_s("S-01", FENCE)), _new(_s("S-02", FENCE, depends_on="S-01")))
+    assert _ids(missing_sections(g), MISSING_SECTION) == ["S-02"]
+    assert "Imports:" in _detail(missing_sections(g), MISSING_SECTION)
+
+
+def test_new_s_needs_a_fence_or_interface_none():
+    g = _graph(_new(_s("S-01", "prose only")), _new(_s("S-02", "Interface: none\n\nprose")),
+               _new(_s("S-03", FENCE)))
+    assert _ids(missing_sections(g), MISSING_SECTION) == ["S-01"]
+
+
+def test_malformed_label_refused():
+    g = _graph(_new(_s("S-01", "Prose first.\nImports: S-09 x\n\n" + FENCE)))
+    found = missing_sections(g)
+    assert _ids(found, MISSING_SECTION) == ["S-01"]
+    assert "Imports not on first line" in _detail(found, MISSING_SECTION)
+
+
+def test_epoch1_keeps_no_imports_line_report():
+    """Old entries: no missing_section, and the old report-only kind stays."""
+    from mu_spec.gates import imports
+
+    g = _graph(_s("S-01", "Imports:\n\n" + FENCE), _s("S-02", "prose", depends_on="S-01"))
+    assert missing_sections(g) == []
+    assert _ids(imports(g), NO_IMPORTS_LINE) == ["S-02"]
+    # The same gap on a new entry is missing_section, not no_imports_line.
+    g2 = _graph(_s("S-01", "Imports:\n\n" + FENCE), _new(_s("S-02", FENCE, depends_on="S-01")))
+    assert _ids(imports(g2), NO_IMPORTS_LINE) == []
+
+
+def test_missing_section_blocks_an_amendment(store, prompts):
+    mid = seed(store, prompts)
+    status, out = call(store, prompts, "POST", "/projects/m/amendments",
+                       {"in_response_to": mid, "slice": "listings", "entries": [
+                           {"layer": "S", "title": "no fence", "derives_from": ["A-01"],
+                            "body": "just prose"}]})
+    assert status == 409 and out["admitted"] is False
+    assert {f["kind"] for f in out["findings"]} == {MISSING_SECTION}

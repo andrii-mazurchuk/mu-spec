@@ -34,7 +34,9 @@ from mu_spec.gates import (
     BAD_DEPENDENCY,
     BAD_IMPORT,
     DEPENDENCY_CYCLE,
+    MISSING_SECTION,
     ORPHAN,
+    SECTIONS_EPOCH,
     RETIRED_MENTION,
     UNLINKED_MENTION,
     STRANDED,
@@ -108,7 +110,7 @@ COMMENTS_FILE = "comments.jsonl"
 # the audit pilot; promoting it is adding it back here.
 _BLOCKING = (
     ORPHAN, BAD_DEPENDENCY, STRANDED, BAD_IMPORT,
-    BAD_MODULE_IMPORT, UNDECLARED_PATH, DEPENDENCY_CYCLE,
+    BAD_MODULE_IMPORT, UNDECLARED_PATH, DEPENDENCY_CYCLE, MISSING_SECTION,
 )
 # Reported in their own list and never counted against `complete`
 # (retired 11-14, unlinked 11-15).
@@ -116,8 +118,8 @@ COSMETIC = (RETIRED_MENTION, UNLINKED_MENTION)
 # Stamped on every entry an amendment creates. A ticket adding a rule for new
 # amendments bumps this, and the rule applies only to entries at or above the
 # epoch that introduced it (CLAUDE.md: every update is backward compatible).
-# 2: epochs exist (MS-01). 3: caps (MS-20).
-RULES_EPOCH = 3
+# 2: epochs exist (MS-01). 3: caps (MS-20). 4: required sections (MS-21).
+RULES_EPOCH = SECTIONS_EPOCH
 # review_layer's default page size, under the 100k-character tool results
 # that clients refused (11-15).
 REVIEW_MAX_CHARS = 60_000

@@ -25,7 +25,7 @@ from mu_spec.slice_gates import (
 from mu_spec.storage import Manifest, Slice
 from mu_spec.waves import SAME_WAVE_EDGE, same_wave_edges
 
-from test_server import call, prompts, register_slice, seed, store  # noqa: F401
+from test_server import call, comply, prompts, register_slice, seed, store  # noqa: F401
 
 
 def _e(ident, body="", depends_on="", derives="A-01"):
@@ -282,11 +282,11 @@ def test_the_amendment_reports_a_same_wave_edge_and_admits_it(store, prompts):
     register_slice(store, "other")
     call(store, prompts, "POST", "/projects/m/amendments", {
         "slice": "other", "in_response_to": mid,
-        "entries": [{"layer": "S", "title": "o", "derives_from": ["A-01"]}]})
+        "entries": [comply({"layer": "S", "title": "o", "derives_from": ["A-01"]})]})
     status, payload = call(store, prompts, "POST", "/projects/m/amendments", {
         "slice": "listings", "in_response_to": mid,
-        "entries": [{"layer": "S", "title": "n", "derives_from": ["A-01"],
-                     "depends_on": ["S-02"]}]})
+        "entries": [comply({"layer": "S", "title": "n", "derives_from": ["A-01"],
+                             "depends_on": ["S-02"]})]})
     assert status == 200 and payload["admitted"] is True
     assert [f["id"] for f in payload["same_wave_edges"]] == ["S-03"]
     assert payload["gates_delta"]["sound"] is True
@@ -309,8 +309,8 @@ def _mixed(store, prompts):
     mid = seed(store, prompts)
     call(store, prompts, "POST", "/projects/m/amendments",
          {"in_response_to": mid, "slice": "listings", "entries": [
-             {"layer": "S", "title": "mentions", "derives_from": ["A-01"],
-              "body": "Unlike S-01, this one sorts."}]})
+             comply({"layer": "S", "title": "mentions", "derives_from": ["A-01"],
+                     "body": "Unlike S-01, this one sorts."})]})
     _unsound(store, prompts, mid)
 
 
