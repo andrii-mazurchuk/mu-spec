@@ -121,23 +121,26 @@ def _levels(rows):
 
 
 def test_default_detail_map(store, prompts):
+    """The default is the author read (entry-size grilling Q8/Q9, 12-18)."""
     s2, s3, t1 = _column(store, prompts)
     out = ctx(store, prompts, "?ids=S-01")
     rel = out["relations"]
+    assert set(rel) == {"parents", "dependencies", "importers", "tests", "children"}
     assert _levels(out["target"]) == {"S-01": "body"}
     assert _levels(rel["parents"]) == {"A-01": "body"}
-    assert _levels(rel["ancestors"]) == {"I-01": "title", "B-01": "title"}
-    # Andrey 12-18 (option b): S neighbours at signature, not whole fences.
-    assert _levels(rel["importers"]) == {s2: "signature"}
+    assert _levels(rel["importers"]) == {s2: "header"}
     assert _levels(rel["tests"]) == {t1: "header"}
     assert rel["children"] == [] and rel["dependencies"] == []
+    # An A's children (its S entries) come at header.
+    assert set(_levels(ctx(store, prompts, "?ids=A-01")["relations"]["children"]).values()) == {"header"}
 
 
-def test_siblings_header_by_default(store, prompts):
+def test_siblings_and_ancestors_opt_in(store, prompts):
     s2, s3, _ = _column(store, prompts)
-    sib = ctx(store, prompts, "?ids=S-01")["relations"]["siblings"]
+    out = ctx(store, prompts, "?ids=S-01&relations=importers,siblings,ancestors")
     # s2 already came back as an importer; an entry appears once.
-    assert _levels(sib) == {s3: "header"}
+    assert _levels(out["relations"]["siblings"]) == {s3: "header"}
+    assert _levels(out["relations"]["ancestors"]) == {"I-01": "title", "B-01": "title"}
 
 
 def test_detail_override(store, prompts):
@@ -164,9 +167,9 @@ def test_over_ceiling_steps_down_never_refuses(store, prompts, monkeypatch):
     from mu_spec import service
 
     s2, _, t1 = _column(store, prompts)
-    monkeypatch.setattr(service, "CONTEXT_CEILING", 1_800)
+    monkeypatch.setattr(service, "CONTEXT_CEILING", 1_300)
     out = ctx(store, prompts, "?ids=S-01")
-    assert len(service.json.dumps(out)) <= 1_800
+    assert len(service.json.dumps(out)) <= 1_300
     assert out["target"][0]["id"] == "S-01"
     red = out["reduced"]
     assert set(red) <= set(service.CONTEXT_RELATIONS) | {"target"}
