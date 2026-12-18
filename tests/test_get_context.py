@@ -114,6 +114,8 @@ def _levels(rows):
             return "body"
         if "interface" in r:
             return "interface"
+        if "signature" in r:
+            return "signature"
         return "header" if "derives_from" in r else "title"
     return {r["id"]: level(r) for r in rows}
 
@@ -125,7 +127,8 @@ def test_default_detail_map(store, prompts):
     assert _levels(out["target"]) == {"S-01": "body"}
     assert _levels(rel["parents"]) == {"A-01": "body"}
     assert _levels(rel["ancestors"]) == {"I-01": "title", "B-01": "title"}
-    assert _levels(rel["importers"]) == {s2: "interface"}
+    # Andrey 12-18 (option b): S neighbours at signature, not whole fences.
+    assert _levels(rel["importers"]) == {s2: "signature"}
     assert _levels(rel["tests"]) == {t1: "header"}
     assert rel["children"] == [] and rel["dependencies"] == []
 

@@ -237,6 +237,31 @@ def interface_text(body: str, layer: str) -> str:
     return "\n".join(out)
 
 
+_CLOSER = re.compile(r"^[\s)\]};,]*$")
+
+
+def signature_text(body: str, layer: str) -> str:
+    """A neighbour's interface, smaller than interface_text (Andrey 12-18):
+    for S and T the Imports/Errors lines and only the unindented lines of
+    each fence -- the declarations -- without lines that just close a
+    bracket. I, B and A are the same as interface_text."""
+    if layer not in (SPEC, TEST):
+        return interface_text(body, layer)
+    # ponytail: indentation stands in for a parser, so a python method (one
+    # indent in) is dropped with its body; a per-language reader if that bites.
+    out, in_fence = [], False
+    for line in (body or "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+        elif in_fence:
+            if line[:1] not in (" ", "\t") and not _CLOSER.match(line):
+                out.append(line)
+        elif stripped.startswith((IMPORTS, ERRORS)):
+            out.append(stripped)
+    return "\n".join(out)
+
+
 # -- CODE FACTS --------------------------------------------------------------
 #
 # What the report-only kinds (M4, M6, M7, M9) read out of a body's code. All
