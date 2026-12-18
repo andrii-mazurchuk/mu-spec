@@ -116,7 +116,8 @@ COSMETIC = (RETIRED_MENTION, UNLINKED_MENTION)
 # Stamped on every entry an amendment creates. A ticket adding a rule for new
 # amendments bumps this, and the rule applies only to entries at or above the
 # epoch that introduced it (CLAUDE.md: every update is backward compatible).
-RULES_EPOCH = 2
+# 2: epochs exist (MS-01). 3: caps (MS-20).
+RULES_EPOCH = 3
 # review_layer's default page size, under the 100k-character tool results
 # that clients refused (11-15).
 REVIEW_MAX_CHARS = 60_000
@@ -829,6 +830,7 @@ def _submit_amendment(
     # and the counter only ever moves up, so a position maps to exactly one
     # identifier and it is the one the entry will be committed under.
     allocated: list[Identifier] = []
+    soft_caps: list[list[dict]] = []
     for position, item in enumerate(items):
         if not isinstance(item, dict):
             raise ServiceError(f"entries[{position}] must be an object")
@@ -847,6 +849,13 @@ def _submit_amendment(
             raise ServiceError(f"entry layer must be one of {ALL_LAYERS}")
         if not item.get("title"):
             raise ServiceError("each entry needs a 'title'")
+        # MS-20: caps apply to new amendments only; stored entries are never
+        # checked (grandfathered, E-Q13).
+        refusals, soft = bodies.cap_check(
+            layer, str(item["title"]), str(item.get("body") or ""), str(item.get("purpose") or ""))
+        if refusals:
+            raise ServiceError(f"entries[{position}]: " + "; ".join(refusals))
+        soft_caps.append(soft)
         if item.get("emits_into"):
             raise ServiceError(
                 "'emits_into' is no longer accepted: the cross-cutting type was "
@@ -1164,6 +1173,9 @@ def _submit_amendment(
         "admitted": True,
         "created": created,
         "in_response_to": cite_id,
+        # Soft caps passed: reported, never refused (MS-20).
+        "caps": [{"id": str(allocated[p]), **row}
+                 for p, rows in enumerate(soft_caps) for row in rows],
         # What this amendment stranded by retiring something. Each of these
         # must be re-derived; until then the graph is unsound and no work
         # package will be issued.

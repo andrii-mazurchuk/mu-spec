@@ -85,7 +85,7 @@ def test_open_issues_on_the_slice_are_included(store, prompts):
 
 def test_over_the_cap_ancestor_bodies_go_first_and_are_named(store, prompts):
     mid = seed(store, prompts)
-    amend(store, prompts, mid, "B", "a long one", "I-01", body="x" * 5000)
+    amend(store, prompts, mid, "B", "a long one", "I-01", body="x" * 2400)  # under the B hard cap
     amend(store, prompts, mid, "A", "under the long one", "B-02")
     _, whole = ctx(store, prompts, "layer=A&max_chars=0")
     _, capped = ctx(store, prompts, "layer=A&max_chars=800")

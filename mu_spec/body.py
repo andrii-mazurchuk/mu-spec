@@ -213,6 +213,33 @@ def interface(body: str) -> list[str]:
     return out
 
 
+# Caps in characters, (soft, hard), for new amendments only (MS-20; values
+# from the entry-size grilling Q5/Q10, 12-18). Soft is reported, hard
+# refuses. The one place these live: /prompts serves them (MS-25).
+CAPS = {identifiers.INTENT: (1000, 2500), identifiers.BEHAVIOUR: (1000, 2500),
+        identifiers.ARCHITECTURE: (2000, 5000), SPEC: (2000, 5000), TEST: (1000, 2500)}
+TITLE_CAPS = (80, 160)
+PURPOSE_CAPS = (200, 500)
+
+
+def cap_check(layer: str, title: str, body: str, purpose: str) -> tuple[list[str], list[dict]]:
+    """(hard refusals, soft rows) for one new entry. A refusal names the
+    remedy; a soft row is {field, chars, soft, hard}."""
+    refusals, soft = [], []
+    for field, text, (lo, hi) in (("title", title, TITLE_CAPS),
+                                  ("body", body, CAPS[layer]),
+                                  ("purpose", purpose, PURPOSE_CAPS)):
+        n = len(text or "")
+        if n > hi:
+            refusals.append(
+                f"{field} is {n} chars, over the {layer} hard cap of {hi} -- "
+                f"split: {n - hi} over cap"
+                + ("; a title is a one-line name" if field == "title" else ""))
+        elif n > lo:
+            soft.append({"field": field, "chars": n, "soft": lo, "hard": hi})
+    return refusals, soft
+
+
 def interface_text(body: str, layer: str) -> str:
     """The interface of an entry in any language (E-Q6, D7). For S and T:
     the `Imports:`/`Errors:` lines and every code fence verbatim, fence lines
