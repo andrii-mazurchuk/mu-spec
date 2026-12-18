@@ -377,6 +377,20 @@ def test_interface_unclosed_fence_runs_to_the_end():
     assert interface_text("```go\nfunc A()", SPEC) == "```go\nfunc A()"
 
 
+def test_signature_keeps_declarations_only():
+    from mu_spec.body import signature_text
+
+    body = (f"Imports: {sid(3)}\nErrors: Declined\n\nProse.\n\n{_TS}\n\n"
+            "```python\nclass Pay(Base):\n    amount: int\n\ndef go(x: int) -> str:\n"
+            "    return str(x)\nLIMIT = 600\n```")
+    assert signature_text(body, SPEC) == (
+        f"Imports: {sid(3)}\nErrors: Declined\n"
+        "export function pay(amount: number): Receipt {\n"
+        "class Pay(Base):\ndef go(x: int) -> str:\nLIMIT = 600")
+    prose = "# H\n\nFirst para.\n\nSecond."
+    assert signature_text(prose, "A") == "First para."
+
+
 def test_interface_prose_first_paragraph():
     body = "# Heading\n\nA buyer pays\nin one step.\n\nSecond paragraph."
     for layer in (INTENT, "B", "A"):

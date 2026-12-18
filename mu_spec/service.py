@@ -1318,6 +1318,8 @@ def _at_detail(entry: Entry, graph: Graph, manifest: Manifest, detail: str) -> d
         out["body"] = entry.body
     elif detail == "interface":
         out["interface"] = bodies.interface_text(entry.body, entry.id.layer)
+    elif detail == "signature":
+        out["signature"] = bodies.signature_text(entry.body, entry.id.layer)
     return out
 
 
@@ -1330,14 +1332,16 @@ def _csv(raw: Any) -> list[str]:
 # under the first.
 CONTEXT_RELATIONS = {
     "parents": "body",
-    "dependencies": "interface",
-    "importers": "interface",
+    # Signature, not interface (Andrey 12-18, option b): whole fences of S
+    # neighbours refused 20-47% of real S reads at the ceiling.
+    "dependencies": "signature",
+    "importers": "signature",
     "children": "interface",
     "tests": "header",
     "siblings": "header",
     "ancestors": "title",
 }
-CONTEXT_LEVELS = ENTRY_VIEWS + ("title",)
+CONTEXT_LEVELS = ENTRY_VIEWS + ("signature", "title")
 # D7: one reply, never paged. Past this the read is refused with what would
 # have come back, so the caller narrows instead of truncating blind.
 CONTEXT_CEILING = 60_000
