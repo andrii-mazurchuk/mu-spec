@@ -86,6 +86,13 @@ BAD_IMPORT = "bad_import"
 # Reported, never refused: a spec with no `Imports:` line, in a project that
 # writes the line elsewhere.
 NO_IMPORTS_LINE = "no_imports_line"
+# MS-21, blocking, only for entries at SECTIONS_EPOCH or later: a new S with
+# no code fence (and no `Interface: none`), a new S with depends_on but no
+# `Imports:` line, or any new entry with a malformed label line. Older
+# entries keep `no_imports_line` as a report (grandfathered).
+MISSING_SECTION = "missing_section"
+SECTIONS_EPOCH = 4
+INTERFACE_NONE = "Interface: none"
 # Two entries supersede the same id. Refused at write time, reported after.
 TWO_SUCCESSORS = "two_successors"
 # A spec id in an entry's body that no edge of the entry reaches. Reported.
@@ -410,7 +417,8 @@ def imports(graph: Graph, read: Reader = strict_imports) -> list[Finding]:
     for entry in specs:
         items = read_all[entry.id]
         if items is None:
-            if in_use:
+            # A new entry's missing line is missing_section's, and blocks.
+            if in_use and entry.rules < SECTIONS_EPOCH:
                 findings.append(Finding(
                     NO_IMPORTS_LINE, entry.id,
                     "no `Imports:` line -- write one as the first line, "
@@ -670,6 +678,29 @@ def unknown_members(graph: Graph) -> list[Finding]:
     return findings
 
 
+def missing_sections(graph: Graph) -> list[Finding]:
+    """MS-21: the labelled sections a new entry must carry, well formed."""
+    findings: list[Finding] = []
+    for entry in graph.entries():
+        if entry.rules < SECTIONS_EPOCH:
+            continue
+        facts = parse_body(entry.body, entry.id.layer)
+        problems = [f"malformed: {p}" for p in facts.problems]
+        if entry.id.layer == SPEC:
+            lines = {line.strip() for line in entry.body.splitlines()}
+            if "```" not in entry.body and INTERFACE_NONE not in lines:
+                problems.append(
+                    "no code fence -- write the interface in one, or a line "
+                    f"`{INTERFACE_NONE}` when it exposes nothing")
+            if entry.depends_on and not facts.imports_line_present:
+                problems.append(
+                    f"depends on {', '.join(map(str, entry.depends_on))} but has no "
+                    "`Imports:` line -- write one as the first line")
+        if problems:
+            findings.append(Finding(MISSING_SECTION, entry.id, "; ".join(problems)))
+    return findings
+
+
 def admission_gates(graph: Graph) -> list[Finding]:
     """Every mechanical finding, in spine order -- the human sees only
     failures, so this list is the whole report and should read top-down the
@@ -681,6 +712,7 @@ def admission_gates(graph: Graph) -> list[Finding]:
         + unserved(graph)
         + untested(graph)
         + imports(graph)
+        + missing_sections(graph)
         + two_successors(graph)
         + unlinked_mentions(graph)
         + retired_mentions(graph)

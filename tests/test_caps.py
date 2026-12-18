@@ -8,6 +8,9 @@ import json
 from mu_spec.body import CAPS, PURPOSE_CAPS, TITLE_CAPS
 from test_server import call, prompts, seed, store  # noqa: F401  (fixtures)
 
+# MS-21: a new S needs a fence; the char counts below include it.
+FENCE = "\n```py\nX = 1\n```"
+
 
 def amend(store, prompts, mid, entry, slice_name="listings"):
     body = {"in_response_to": mid, "entries": [entry]}
@@ -36,7 +39,8 @@ def test_hard_cap_refuses_new(store, prompts):
 def test_soft_cap_reported_not_refused(store, prompts):
     mid = seed(store, prompts)
     status, out = amend(store, prompts, mid, {"layer": "S", "title": "t" * 90,
-                                              "derives_from": ["A-01"], "body": "x" * 2500})
+                                              "derives_from": ["A-01"],
+                                              "body": "x" * (2500 - len(FENCE)) + FENCE})
     assert status == 200 and out["admitted"]
     (sid,) = out["created"]
     assert {(c["id"], c["field"]) for c in out["caps"]} == {(sid, "body"), (sid, "title")}
@@ -47,7 +51,7 @@ def test_soft_cap_reported_not_refused(store, prompts):
 def test_within_caps_reports_nothing(store, prompts):
     mid = seed(store, prompts)
     _, out = amend(store, prompts, mid, {"layer": "S", "title": "small",
-                                         "derives_from": ["A-01"], "body": "x" * 100})
+                                         "derives_from": ["A-01"], "body": "x" * 100 + FENCE})
     assert out["caps"] == []
 
 

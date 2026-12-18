@@ -4,7 +4,7 @@ MS-12: selectors, detail levels, the overview, the batch read."""
 
 from __future__ import annotations
 
-from test_server import _unsound, call, prompts, seed, store  # noqa: F401  (fixtures)
+from test_server import _unsound, call, comply, prompts, seed, store  # noqa: F401  (fixtures)
 
 
 def ctx(store, prompts, qs=""):
@@ -87,7 +87,7 @@ def test_bad_selector_values_are_400(store, prompts):
 
 
 def _amend(store, prompts, mid, *entries):
-    body = {"in_response_to": mid, "entries": list(entries)}
+    body = {"in_response_to": mid, "entries": [comply(e) for e in entries]}
     if entries[0]["layer"] != "T":  # a test takes its spec's column
         body["slice"] = "listings"
     status, out = call(store, prompts, "POST", "/projects/m/amendments", body)

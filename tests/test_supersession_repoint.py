@@ -18,6 +18,7 @@ from mu_spec.identifiers import parse
 from mu_spec.lifecycle import Lifecycle
 from mu_spec.server import handle
 from mu_spec.storage import ProjectStore, Slice
+from test_server import comply
 
 
 @pytest.fixture()
@@ -39,7 +40,7 @@ def call(store, prompts, method, path, body=None):
 
 def amend(store, prompts, mid, entries, **kw):
     return call(store, prompts, "POST", "/projects/m/amendments",
-                {"in_response_to": mid, "entries": entries, **kw})
+                {"in_response_to": mid, "entries": [comply(e) for e in entries], **kw})
 
 
 @pytest.fixture()

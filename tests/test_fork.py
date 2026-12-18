@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from mu_spec.storage import ProjectStore
-from test_server import call, post, seed
+from test_server import call, comply, post, seed
 
 
 @pytest.fixture()
@@ -83,8 +83,8 @@ def test_an_issue_raised_in_a_fork_can_be_repaired_there(store, prompts):
                      {"target": "S-01", "kind": "additive", "claim": "fault"})
     status, out = call(store, prompts, "POST", "/projects/m-run1/amendments", {
         "slice": "listings", "in_response_to": raised["id"],
-        "entries": [{"layer": "S", "title": "fixed", "supersedes": "S-01",
-                     "derives_from": ["A-01"]}],
+        "entries": [comply({"layer": "S", "title": "fixed", "supersedes": "S-01",
+                             "derives_from": ["A-01"]})],
     })
     assert status == 200, out
 

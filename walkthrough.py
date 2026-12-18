@@ -322,15 +322,21 @@ def main(argv=None) -> int:
             {
                 "layer": "S",
                 "title": "search/index.py builds and queries the inverted index",
-                "body": "Module search/index.py. build(sellers) -> Index; "
-                "Index.query(text, limit) -> list[SellerId]. Stdlib only.",
+                "body": "Module search/index.py. Stdlib only.\n\n"
+                "```python\n"
+                "def build(sellers: list[str]) -> Index: ...\n"
+                "class Index:\n"
+                "    def query(self, text: str, limit: int) -> list[str]: ...\n"
+                "```",
                 "derives_from": ["A-01"],
             },
             {
                 "layer": "S",
                 "title": "search/filters.py applies region filtering",
-                "body": "Module search/filters.py. by_region(results, region) -> "
-                "list[SellerId]. Pure function, no I/O.",
+                "body": "Module search/filters.py. Pure function, no I/O.\n\n"
+                "```python\n"
+                "def by_region(results: list[str], region: str) -> list[str]: ...\n"
+                "```",
                 "derives_from": ["A-02"],
             },
         ],
@@ -343,10 +349,14 @@ def main(argv=None) -> int:
             {
                 "layer": "S",
                 "title": "payouts/release.py releases a payment on confirmation",
-                "body": "Module payouts/release.py. on_delivery_confirmed(order) -> "
-                "Payment | None. Returns None while a dispute is open. Resolves "
-                "the seller through search/index.py rather than keeping its own "
-                "lookup.",
+                "body": "Imports: S-01 Index\n\n"
+                "Module payouts/release.py. Returns None while a dispute is open. "
+                "Resolves the seller through search/index.py rather than keeping "
+                "its own lookup.\n\n"
+                "```python\n"
+                "class Payment: ...\n"
+                "def on_delivery_confirmed(order: str) -> Payment | None: ...\n"
+                "```",
                 "derives_from": ["A-03"],
                 "depends_on": ["S-01"],
             }
@@ -430,7 +440,8 @@ def main(argv=None) -> int:
         ("A", "An append-only event log, written to and never read back",
          "Writers do not wait on it and never consume a result."),
         ("S", "audit/log.py appends one record per action",
-         "Module audit/log.py. record(actor, action, target_id) -> None."),
+         "Module audit/log.py.\n\n```python\n"
+         "def record(actor: str, action: str, target_id: str) -> None: ...\n```"),
     ):
         result = amend(
             P,
@@ -452,7 +463,9 @@ def main(argv=None) -> int:
             {
                 "layer": "S",
                 "title": "search/index.py records every query it serves",
-                "body": "Calls audit.record on each query.",
+                "body": f"Imports: {audit_spec} record\n\n"
+                "Calls audit.record on each query.\n\n"
+                "Interface: none",
                 "derives_from": ["A-01"],
                 "depends_on": [audit_spec],
             }

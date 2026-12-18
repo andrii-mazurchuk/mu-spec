@@ -23,6 +23,22 @@ LIMIT = 3
 ```
 """
 
+# S_BODY as an MS-21 amendment must write it: Imports on the first line, and
+# empty -- S-01 is in another slice, and an edge to it would close a cycle with
+# the importer below.
+CACHE_BODY = """Imports:
+Errors: RateMissing
+
+Rates for a day.
+
+```python
+def rate(day: date) -> Decimal: ...
+class Cache:
+    size: int
+LIMIT = 3
+```
+"""
+
 
 def amend(store, prompts, mid, layer, title, parent, **extra):
     return call(store, prompts, "POST", "/projects/m/amendments", {
@@ -64,14 +80,15 @@ def test_neighbours_carry_their_interface_not_their_body(store, prompts):
     register_slice(store, "core")
     call(store, prompts, "POST", "/projects/m/amendments", {
         "slice": "core", "in_response_to": mid,
-        "entries": [{"layer": "S", "title": "the cache", "derives_from": ["A-01"], "body": S_BODY}]})
+        "entries": [{"layer": "S", "title": "the cache", "derives_from": ["A-01"],
+                     "body": CACHE_BODY}]})
     amend(store, prompts, mid, "S", "uses the cache", "A-01", depends_on=["S-02"],
-          body="Imports: S-02 (rate)\n")
+          body="Imports: S-02 rate\n\n```python\nX = 1\n```\n")
     _, out = ctx(store, prompts, "")
     near = {n["id"]: n for n in out["neighbours"]}
     assert set(near) == {"S-02"}
     assert near["S-02"]["slice"] == "core"
-    assert near["S-02"]["interface"] == body_mod.interface(S_BODY)
+    assert near["S-02"]["interface"] == body_mod.interface(CACHE_BODY)
     assert "body" not in near["S-02"]
 
 

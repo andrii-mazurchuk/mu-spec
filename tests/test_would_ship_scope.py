@@ -19,6 +19,10 @@ from mu_spec.server import handle
 from mu_spec.storage import ProjectStore
 from test_sync import Tracker
 
+# MS-21: a new S carries a fence, so every S body here does -- the stored ones
+# too, so "the same text" below still means the same text.
+FENCE = "\n\n```py\nX = 1\n```"
+
 
 @pytest.fixture()
 def shipped(tmp_path, monkeypatch):
@@ -33,11 +37,11 @@ def shipped(tmp_path, monkeypatch):
                              title="behaviour")], slice_name="core")
     store.append("p", [Entry(id=parse("A-01"), derives_from=(parse("B-01"),),
                              title="arch")], slice_name="core")
-    bodies = {"01": "build it", "02": "build two", "03": "call S-01 to charge",
+    bodies = {"01": "build it", "02": "Imports:\n\nbuild two", "03": "call S-01 to charge",
               "04": "build four"}
     for n, body in bodies.items():
         store.append("p", [Entry(id=parse(f"S-{n}"), derives_from=(parse("A-01"),),
-                                 title=f"contract {n}", body=body)], slice_name="core")
+                                 title=f"contract {n}", body=body + FENCE)], slice_name="core")
         store.set_module("p", f"app/m{n}.py", [f"S-{n}"])
     for n in ("01", "02"):
         store.append("p", [Entry(id=parse(f"T-{n}"), derives_from=(parse(f"S-{n}"),),
@@ -62,7 +66,7 @@ def shipped(tmp_path, monkeypatch):
 
 
 def S(n, body, **kw):
-    return {"layer": "S", "title": f"contract {n}", "body": body,
+    return {"layer": "S", "title": f"contract {n}", "body": body + FENCE,
             "derives_from": ["A-01"], "supersedes": f"S-{n}",
             "preserves_interface": True, **kw}
 
@@ -75,7 +79,7 @@ AMENDMENTS = {
     # A spec entry nothing cites.
     "s_uncited": ("core", [S("04", "build four, faster")]),
     # Edge-only: the same contract, a new horizontal edge.
-    "edge_only": ("core", [S("02", "build two", depends_on=["S-04"])]),
+    "edge_only": ("core", [S("02", "Imports:\n\nbuild two", depends_on=["S-04"])]),
     # A scenario changes: the test unit moves.
     "t_change": (None, [{"layer": "T", "title": "scenario 01", "body": "it fails loudly",
                            "derives_from": ["S-01"], "supersedes": "T-01",

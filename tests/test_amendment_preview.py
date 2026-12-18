@@ -17,6 +17,7 @@ from mu_spec.identifiers import parse
 from mu_spec.lifecycle import Lifecycle
 from mu_spec.server import _tools, handle
 from mu_spec.storage import ProjectStore, Slice
+from test_server import comply
 from test_sync import Tracker
 
 
@@ -39,7 +40,7 @@ def call(store, prompts, method, path, body=None):
 
 def amend(store, prompts, mid, entries, **kw):
     return call(store, prompts, "POST", "/projects/m/amendments",
-                {"in_response_to": mid, "entries": entries, **kw})
+                {"in_response_to": mid, "entries": [comply(e) for e in entries], **kw})
 
 
 @pytest.fixture()
@@ -168,9 +169,9 @@ def test_a_preview_names_the_shipped_units_whose_contract_would_move(tmp_path, m
     before = footprint(store.root())
     status, out = call("POST", "/projects/p/amendments", {
         "in_response_to": issue["id"], "slice": "core", "dry_run": True,
-        "entries": [{"layer": "S", "title": "contract 01", "body": "build it better",
+        "entries": [comply({"layer": "S", "title": "contract 01", "body": "build it better",
                      "derives_from": ["A-01"], "supersedes": "S-01",
-                     "preserves_interface": True}]})
+                     "preserves_interface": True})]})
     assert status == 200 and out["admitted"], out
     assert footprint(store.root()) == before
     moved = {u["key"]: u for u in out["would_ship"]}
