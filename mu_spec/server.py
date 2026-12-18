@@ -541,9 +541,13 @@ def _tools() -> list[dict[str, Any]]:
             "the first of those; an edge into a retired id shows its live "
             "head with `edge_points_at`. Raise a level with "
             "`detail=<relation>:<level>` pairs beside the target's level, "
-            "e.g. `detail=header,importers:body`. A reply over 60000 chars "
-            "is refused with the per-relation counts -- narrow it rather "
-            "than paging.",
+            "e.g. `detail=header,importers:body`. The reply always fits in "
+            "60000 chars and is never refused: a part that would not fit "
+            "comes back at a lower level (body > interface > signature > "
+            "header > title > ids > count, where count returns no rows), "
+            "and `reduced` names each such part with `asked`, `given` and "
+            "`count`. Read a reduced part again by its ids, or one entry "
+            "in full with get_entry.",
             "GET",
             "/projects/{project}/context",
             {"project": s, "ids": s, "slice": s, "layer": enum(ALL_LAYERS),
