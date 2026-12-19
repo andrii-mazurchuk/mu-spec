@@ -235,8 +235,10 @@ def _machine(
     # edges. In `blocked_by` so a consumer waits on them as it waits on any
     # blocker; named here so it can tell them apart. Absent when there are
     # none, so a ticket without one is byte for byte what it was.
-    if merge:
-        block["order"] = {key: "merge" for key in merge}
+    overlap = _overlap_only(payload)
+    if merge or overlap:
+        block["order"] = {**{key: "merge" for key in merge},
+                          **{key: "overlap" for key in overlap}}
     return block
 
 
@@ -246,8 +248,15 @@ def _merge_only(payload: dict) -> list[str]:
     return [k for k in payload.get("merge_after") or () if k not in follows]
 
 
+def _overlap_only(payload: dict) -> list[str]:
+    """Overlap orders (S-Q4, MS-66) that are neither dependencies nor merge
+    orders: Ship sets them, earlier (wave, id) first."""
+    taken = set(payload.get("follows") or ()) | set(payload.get("merge_after") or ())
+    return [k for k in payload.get("overlap_after") or () if k not in taken]
+
+
 def _blocked_by(payload: dict) -> list[str]:
-    return list(payload.get("follows") or ()) + _merge_only(payload)
+    return list(payload.get("follows") or ()) + _merge_only(payload) + _overlap_only(payload)
 
 
 def _bullets(lines) -> str:
@@ -445,15 +454,14 @@ def _render(payload, repo, cut_seq, extra_labels, batch, existing=frozenset(), r
         out.append("## Blocked by")
         out.append(_bullets([f"- `{key}`" for key in payload.get("follows") or ()]
                             + [f"- `{key}` — merge order: it merges first so main stays "
-                               "green; not a dependency" for key in _merge_only(payload)]))
+                               "green; not a dependency" for key in _merge_only(payload)]
+                            + [f"- `{key}` — shares a file and comes first (wave, then id)"
+                               for key in _overlap_only(payload)]))
 
     if payload.get("overlap"):
         out.append("## Must not run at the same time as")
-        out.append(
-            "These units write files this one writes. This is **not** an "
-            "order: neither waits for the other, and nothing here says which "
-            "goes first. They must simply not be in progress together."
-        )
+        out.append("These write files this one writes; Ship orders them as blockers, "
+                   "earlier (wave, then id) first.")
         out.append(_bullets(f"- `{key}`" for key in payload["overlap"]))
 
     scope = {
