@@ -67,6 +67,7 @@ from mu_spec.identifiers import (
 )
 from mu_spec.inbox import ACCEPTED, PENDING, TYPES, Inbox, InboxError
 from mu_spec.issues import LIVE as LIVE_ISSUE, DEFERRED, OPEN, RESOLVED, IssueError, IssueLog
+from mu_spec.issues import SEMANTIC as SEMANTIC_KIND
 from mu_spec import lifecycle as lc
 from mu_spec.lifecycle import Lifecycle
 from mu_spec.metrics import change_locality, corrections_by_layer, structural
@@ -2114,11 +2115,77 @@ def _raise_issue(
             round=issue.round,
             actor=actor,
         )
+    try:
+        held = holds_for(store, project, issue.target, issue.kind)
+    except ServiceError:
+        held = None  # degrade: the issue is filed; holds are a report
     return {
         **issue.to_json(),
+        **({"holds": held} if held is not None else {}),
         "next": "proceed on your assumption; this is repaired in the next "
         "reconciliation, not now",
     }
+
+
+HOLDS_ROW_LIMIT = 50  # section 4 item 15: above this, counts and numbers only
+
+
+def holds_for(store: ProjectStore, project: str, target: str, kind: str = "semantic") -> dict:
+    """MS-59 (IM-Q2b, D10, D30): what a change to `target` holds. The rule is
+    fixed by kind: additive holds nothing (no meaning moved); semantic holds
+    the cone -- descendants plus transitive dependents, the closure
+    `outdated` uses -- and every shipped work unit carrying any of it, with
+    GitHub state from the MS-71 cache. Never a GitHub call; the agent
+    filters, and suspends what it holds itself (its own label, D31)."""
+    if kind != SEMANTIC_KIND:
+        return {"rule": "additive: nothing existing changes meaning, so nothing is held",
+                "cone": {}, "work_units": []}
+    try:
+        root = parse(target)
+    except InvalidIdentifier as exc:
+        raise ServiceError(f"'target': {exc}") from exc
+    graph = store.load_graph(project)
+    step = lambda i: tuple(graph.children(i)) + tuple(graph.dependents(i))  # noqa: E731
+    cone = [root, *graph._walk([root], step, exclude={root})] if root in graph else [root]
+    by_layer: dict[str, int] = {}
+    for ident in cone:
+        by_layer[ident.layer] = by_layer.get(ident.layer, 0) + 1
+    manifest = store.load_manifest(project)
+    unit_of = _projection(store, project).unit_of()
+    keys = {unit_of[i] for i in cone if i in unit_of}
+    try:
+        live, _ = emitting.standing(store.emissions_path(project), manifest.repo or "")
+    except emitting.EmissionError:
+        live = {}
+    cache = store.load_github_cache(project)
+    fresh = cache.get("checked_at") is not None and cache.get("repo") == manifest.repo
+    rows = []
+    for key in sorted(k for k in keys if k in live):
+        state = ("open" if key in (cache.get("open") or {}) else "closed") if fresh else "unknown"
+        rows.append({"key": key, "github": live[key].get("number"), "state": state,
+                     "checked_at": cache.get("checked_at") if fresh else None})
+    out = {"rule": "semantic: the target's cone (descendants and transitive dependents) "
+                   "and every shipped work unit carrying it",
+           "cone": dict(sorted(by_layer.items()))}
+    if len(rows) > HOLDS_ROW_LIMIT:
+        out["work_units_count"] = len(rows)
+        out["github"] = [r["github"] for r in rows]
+    else:
+        out["work_units"] = rows
+    return out
+
+
+def get_holds(store: ProjectStore, issues: IssueLog, project: str, query: dict) -> dict:
+    if query.get("issue"):
+        issue = issues.get(query["issue"])
+        if issue is None or issue.project != project:
+            raise ServiceError(f"{query['issue']} is not an issue of project {project!r}")
+        return {"project": project, "issue": issue.id, "target": issue.target,
+                **holds_for(store, project, issue.target, issue.kind)}
+    if query.get("entry"):
+        return {"project": project, "entry": query["entry"],
+                **holds_for(store, project, query["entry"])}
+    raise ServiceError("name what to compute holds for: ?issue=iss-N or ?entry=<id>")
 
 
 def retarget_issue(

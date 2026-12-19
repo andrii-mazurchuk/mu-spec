@@ -1853,6 +1853,7 @@ def test_every_route_an_agent_could_call_is_declared(store, prompts):
         "list_issues": "list_issues",
         "close_issue": "close_issue",
         "retarget_issue": "retarget_issue",
+        "get_holds": "get_holds",
         "reconcile": "get_reconciliation",
         "waves": "get_waves",
         "candidates": "propose_slicing",
