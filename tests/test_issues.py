@@ -8,6 +8,7 @@ from mu_spec.graph import Entry, Graph
 from mu_spec.identifiers import parse
 from mu_spec.issues import (
     ADDITIVE,
+    DEFERRED,
     ESCALATED,
     OPEN,
     REJECTED,
@@ -485,3 +486,55 @@ def test_each_transition_appends_a_line_with_at_and_by(tmp_path):
         (1.0, "router"),
         (2.0, "andrey"),
     ]
+
+
+# -- MS-51: deferred -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("then", [OPEN, RESOLVED, REJECTED])
+def test_defer_and_reopen(tmp_path, then):
+    """Deferred parks an issue out of the queue; it can come back (a reopen
+    is close_issue(status=open)) or end. Open -> open stays refused."""
+    log = _log(tmp_path)
+    log.raise_issue(_body(), "listings", _clock)
+    log.close("iss-0001", DEFERRED, "after the beta")
+    assert log.get("iss-0001").status == DEFERRED
+    log.close("iss-0001", then, "because")
+    assert log.get("iss-0001").status == then
+    if then == OPEN:
+        with pytest.raises(IssueError):
+            log.close("iss-0001", OPEN, "again")
+
+
+def test_route_skips_deferred(tmp_path):
+    log = _log(tmp_path)
+    log.raise_issue(_body(claim="now"), "listings", _clock)
+    log.raise_issue(_body(claim="later"), "listings", _clock)
+    log.close("iss-0002", DEFERRED, "after the beta")
+    batches, escalations = route(_manifest(), _graph(), log.list())
+    assert [i.claim for b in batches for i in b.issues] == ["now"]
+    assert escalations == []
+
+
+def test_deferred_counted(tmp_path):
+    """Deferring must never make an issue invisible (D18)."""
+    from test_server import call, seed
+
+    from mu_spec.storage import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    prompts = tmp_path / "prompts"
+    prompts.mkdir()
+    (prompts / "default.md").write_text("x", encoding="utf-8")
+    seed(store, prompts)
+    for claim in ("a", "b", "c"):
+        call(store, prompts, "POST", "/projects/m/issues",
+             {"target": "S-01", "kind": "additive", "claim": claim})
+    status, out = call(store, prompts, "POST", "/projects/m/issues/iss-0002/close",
+                       {"status": "deferred"})
+    assert status == 200, out
+    _, listed = call(store, prompts, "GET", "/projects/m/issues?status=open")
+    assert listed["deferred"] == 1
+    _, rec = call(store, prompts, "GET", "/projects/m/reconcile")
+    assert rec["deferred"] == 1
+    assert sum(len(b["issues"]) for b in rec["batches"]) == 2

@@ -35,7 +35,7 @@ import dataclasses
 
 from mu_spec.graph import Graph
 from mu_spec.identifiers import TEST, InvalidIdentifier, parse, sort_key
-from mu_spec.issues import MAX_ROUNDS, SEMANTIC, Issue
+from mu_spec.issues import DEFERRED, MAX_ROUNDS, SEMANTIC, Issue
 from mu_spec.storage import Manifest
 from mu_spec.waves import schedule
 
@@ -137,6 +137,8 @@ def route(
     escalations: list[Escalation] = []
     routable: list[Issue] = []
     for issue in issues:
+        if issue.status == DEFERRED:
+            continue  # parked on purpose; counted by the caller (D18)
         if issue.round > MAX_ROUNDS:
             escalations.append(
                 Escalation(
