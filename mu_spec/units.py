@@ -21,12 +21,12 @@ tune it; it is a property of `server.py`'s fan-out, which is what a ticket's
 size must not be. Anchoring on the spec entry bounds it at four modules, 1.3
 on average.
 
-**Write sets overlap, and overlap is not an order.** A file implementing
-several spec entries is written by several units, and that is expected rather
-than a defect to be grouped away. `overlap` reports which units must not be
-dispatched *simultaneously*. It is deliberately not an edge: beyond that
-constraint they need no order, and inventing one where the spec states no
-dependency would be this module scheduling, which it does not do.
+**Write sets overlap; the projection reports it, Ship orders it.** A file
+implementing several spec entries is written by several units, and that is
+expected rather than a defect to be grouped away. `overlap` reports which units
+share a file. Here it is not an edge -- it feeds no wave and no horizon. Ship
+turns it into tracker blockers, earlier (wave, id) first, chained per file
+(S-Q4, MS-66; DESIGN §4a).
 
 **Overlap is not dependence, and disjointness is not independence.** A unit's
 entries may `depends_on` another unit's, and then it waits. Two units may be

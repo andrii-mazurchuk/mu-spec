@@ -82,6 +82,22 @@ touched, mu-spec never edits it and never closes it. It reports it instead.
   Measured on DARK: its 91 recorded follow-ups and the three named as relabels (#503, #810,
   #829) each also changed text, so none would have been spared -- restatements merged code
   already met need code read, which this unit does not do.
+- **Imports and paths are not contract (V6, MS-64).** The fingerprint masks `Imports:`,
+  `File:`/`Files:` and `Module:` lines inside the contract: a name renamed upstream or a
+  module re-mapped re-renders them and asks for nothing new. The write set (V4) still
+  counts. A V5 record is compared through the issue's own text, so the version change
+  opens no follow-up.
+- **Claimed is treated like closed (S-Q6, ruling 2026-12-19, MS-63).** An **open** issue
+  carrying a pickup label whose **contract** moved gets a follow-up exactly as a closed
+  one does -- never an edit. A context-only change to a claimed issue is still reported
+  in `touched` until somebody releases it. The claimed original stays open beside its
+  follow-up and is not swept as an orphan.
+- **A follow-up holds up only dependents that took in the change (S-Q5, ruling
+  2026-12-19, MS-64b).** When blocker B gets a follow-up, an open dependent D is
+  re-linked to B's follow-up only if D's own contract was written at or after it; any
+  other D keeps its link to B's original issue (merged or claimed), so work that never
+  needed the change is not held for it. Merge orders (§5) are unaffected. Records
+  written before this rule fall back to re-linking.
 - **The code follows its tests (T-623).** A press that opens a follow-up for a test unit
   while its implementation is closed `completed` opens one for the implementation too,
   under its root, headed `## Tests changed since #N`: make the code pass them, or close
@@ -117,7 +133,7 @@ Pressing Ship compares the current cut with what is live, and acts per unit:
 | | untouched | touched |
 |---|---|---|
 | content unchanged | nothing | nothing |
-| content changed | **edit in place**: title, body, our labels, `blocked_by` | report if open; settled if closed |
+| content changed | **edit in place** under a hold: title, body, our labels, `blocked_by` | contract moved: follow-up; context only: report if open, settled if closed |
 | unit is new | **create** | — |
 | unit gone from the cut | **close `not_planned`** | report if open; settled if closed |
 
@@ -148,6 +164,23 @@ Pressing Ship compares the current cut with what is live, and acts per unit:
   in that gap, the result reports the issue as **edited during admission**. The
   consumer's side of the race is in §8. Together they leave no silent window.
 - **Unchanged units cost no reads at all.** A sync of an unmoved cut makes zero calls.
+- **Hold before edit (S-Q10, D31, MS-63).** Rewriting an open, unclaimed issue: add
+  `mu-spec:editing`, re-read, and if a pickup label appeared, take the hold off and back
+  off (a follow-up if the contract moved, `touched` otherwise); else edit and take the
+  hold off. The consumer skips an issue carrying `mu-spec:editing` (§8). A label-only
+  change takes no hold.
+- **Only what changed is written (S-Q7, MS-62).** An edit is skipped when the issue
+  already holds the same title and body (the machine block compared without `cut_seq`
+  and `batch`): a press that edited and died before recording it does not rewrite.
+  Labels change by difference, without touching the text.
+- **The journal (S-Q7, D19, MS-60/61).** Every tracker write appends a `before` row
+  (op, issue number, unit key) to `ship-journal.jsonl` before the call and an `after`
+  row (result or error) once it returns. The next press reads it first: a write with no
+  `after` is reported once in `resumed` (adoption and the compare above make the re-run
+  duplicate-free), and a hold a dead press left is taken off (`holds_released`), or
+  reported with its remedy if the issue cannot be read (`holds_stuck`).
+  `GET /emit?tail=N` shows the journal's last N rows and the open holds (MS-68). A fork
+  never carries the journal.
 
 ## 4. Withdrawal
 
@@ -223,6 +256,22 @@ waited for the S-217 storage fix filed after it (m1206-17).
   units' own edges refuses, a 400 naming it, before anything is written -- the gates make
   that impossible, so it is a guard.
 
+**Shared files are an order (S-Q4, MS-66).** Units writing the same file are ordered
+earlier wave first, then lower id, as native `blocked_by`. Per file each unit waits only
+on the one just before it (the same order transitively; DARK would otherwise put up to
+71 blockers on one issue). In the machine block they are in `blocked_by` and tagged
+`"order": {"<key>": "overlap"}`; the ticket lists them under Blocked by. Same direction
+as every projected edge, so no loop. Waves do not change.
+
+**Big test units split (S-Q9, D25, MS-67).** A test unit with more than 12,000
+characters of scenario bodies is cut by test file, in sorted path order, into
+`S-n-T1`, `S-n-T2`…; each part names its scenario ids, and the implementation issue is
+blocked by every part. `get_work_unit("S-n-T")` answers with the parts. **A test unit
+already on GitHub as `S-n-T` keeps that key and issue until its contract moves**
+(ruling 2026-12-19); then the cut carries the parts, the press creates them, and the
+whole issue leaves the cut like any gone unit (closed `not_planned`, or settled if
+closed already). A record older than fingerprint V5 cannot tell, so it stays whole.
+
 ## 5a. One unit, and what a press checks first (M30)
 
 DARK shipped two 144-issue batches and withdrew both before one ticket was seen to ingest
@@ -251,11 +300,29 @@ is finished.
 
 ## 7. What a ticket carries
 
-Every ticket carries, in full:
-- its own contract
-- the entry immediately above it
+**Restated 2026-12 (S-Q1, S-Q2, MS-65): an issue is a self-contained snapshot.** It never
+sends the reader back to mu-spec. In order:
+- **Contract** -- its own entries, in full.
+- **Files you may write** -- the write set.
+- **Blocked by** -- dependencies, merge orders, shared-file orders (§5).
+- **Must not run at the same time as** -- units sharing a file (one line).
+- **Other contracts these files must also serve** -- each once, by its *interface*
+  (code fences and `Imports:`/`Errors:` lines). An old entry with no fence goes in full,
+  as before; `Interface: none` shows the title only.
+- **Why this exists** -- the chain above, titles at every layer.
+- **Read-only context** -- the interface of every entry this one depends on; a test
+  issue also carries the spec entry it judges, in full.
+- **Scenarios that judge this**, **Specified but not yet implemented**.
+- The machine block, unchanged.
 
-The intent and behaviour ancestors appear as titles only.
+Each section explains itself in at most one line. Contract and write set are what they
+were, so the restatement opens no follow-up; an open, untouched issue is edited once.
+On copies: arcanum's largest issue 49.6k (was 58.5k), porchlight-v2 57.5k, DARK 62.8k.
+
+*The history below is kept for the record; where it disagrees, the list above holds.*
+
+Before 2026-12 every ticket carried, in full, its own contract and the entry
+immediately above it; the intent and behaviour ancestors appeared as titles only.
 
 **Option A, ratified 2026-10-06:** the contracts of *other units writing the same file*
 (`## Other contracts these files must also serve`) are inlined in full whenever the
@@ -326,6 +393,24 @@ consumer's parser ignores unknown fields.
    - Andrey revisits both after the first live loop.
 6. **Lain is the only agent on the mu-spec and holonic MCPs.** Case and every other
    agent have no access.
+
+**Added 2026-12 (phase 6), to re-settle with forge -- not yet confirmed by forge:**
+
+7. **Skip an issue carrying `mu-spec:editing`** (S-Q10). Ship is rewriting it; admit it
+   once the label is gone.
+8. **Developer suspension label** (D30, D31). A developer agent that finds work it holds
+   is affected by a semantic issue (`get_holds`, MS-59) suspends those issues itself with
+   **its own** label, never `mu-spec:editing`. Ship strips only labels it added.
+9. **Read `order`** in the machine block: `merge` and `overlap` blockers are waited on
+   like any other `blocked_by` key; the tag says why.
+10. **Test parts** `S-n-T1`, `S-n-T2`… are test units like `S-n-T`; an implementation
+    waits on every part.
+11. **Open point -- the key rule vs the native link.** §5 says a blocker key counts as
+    done when any closed `completed` issue carries it. Since MS-64b a dependent rewritten
+    for a blocker's follow-up is linked natively to the follow-up, but the merged
+    original still carries the same key, so the key rule calls it satisfied. Either the
+    consumer reads native `blocked_by`, or the key rule changes to "the issue the key
+    currently lives on". forge to choose.
 
 ## 9. The loop back: findings and stops
 
