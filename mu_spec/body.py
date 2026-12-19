@@ -241,6 +241,55 @@ TITLE_CAPS = (80, 160)
 PURPOSE_CAPS = (200, 500)
 
 
+# What a body holds per layer (entry-size grilling Q6/Q12, 12-18; MS-21
+# enforces only `required`). Served by /prompts (MS-25), never retyped.
+SECTIONS = {
+    identifiers.INTENT: {
+        "required": [],
+        "keep": ["one prose paragraph", "Done / People / Entry points as short lines"],
+        "drop": []},
+    identifiers.BEHAVIOUR: {
+        "required": [],
+        "keep": ["Promise"],
+        "drop": ["Falsifiable from outside when it quotes the intent"]},
+    identifiers.ARCHITECTURE: {
+        "required": [],
+        "keep": ["Decision", "Rejected", "Boundary", "Carried down"],
+        "drop": ["free-standing rationale prose"]},
+    SPEC: {
+        "required": ["a code fence holding the interface, or a line `Interface: none`",
+                     "an `Imports:` first line, names only, when depends_on is non-empty"],
+        "keep": ["Imports", "the signature fence", "Errors", "contract prose complete for the module run",
+                 "Tests: one line per obligation"],
+        "drop": ["Forced by", "Free choices", "module line (rendered)", "provenance notes"]},
+    TEST: {
+        "required": [],
+        "keep": ["Catches", "Arrange", "Assert"],
+        "drop": ["File (rendered)", "Reachability", "provenance notes"]},
+}
+
+
+def rules_text() -> str:
+    """The entry rules, generated from the constants above: what /prompts
+    appends to its default and reference tiers (MS-25)."""
+    out = ["## Entry rules (generated from mu-spec's constants)", "",
+           "Each entry states only what is new relative to its parent, and is "
+           "complete for whoever builds from it. Caps are in characters: over "
+           "the soft cap is reported, over the hard cap is refused.", "",
+           f"- Title: soft {TITLE_CAPS[0]}, hard {TITLE_CAPS[1]}. "
+           f"Test purpose: soft {PURPOSE_CAPS[0]}, hard {PURPOSE_CAPS[1]}."]
+    for layer, (soft, hard) in CAPS.items():
+        s = SECTIONS[layer]
+        line = f"- {identifiers.LAYER_NAMES[layer]} ({layer}): body soft {soft}, hard {hard}."
+        if s["required"]:
+            line += " Required: " + "; ".join(s["required"]) + "."
+        line += " Keep: " + ", ".join(s["keep"]) + "."
+        if s["drop"]:
+            line += " Drop: " + ", ".join(s["drop"]) + "."
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
 def cap_check(layer: str, title: str, body: str, purpose: str) -> tuple[list[str], list[dict]]:
     """(hard refusals, soft rows) for one new entry. A refusal names the
     remedy; a soft row is {field, chars, soft, hard}."""

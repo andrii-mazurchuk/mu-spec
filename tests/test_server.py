@@ -229,6 +229,24 @@ def test_the_shipped_reference_tier_carries_the_authoring_contract(store):
     assert "will be refused" in body
 
 
+def test_prompts_list_required_sections_from_constants(store, monkeypatch):
+    """MS-25: default and reference carry the entry rules, generated from
+    the constants the gates use -- change a cap and the text follows."""
+    from mu_spec import body as bodies
+
+    for tier in ("default", "reference"):
+        _, text = call(store, Path("prompts"), "GET", f"/prompts/{tier}")
+        assert "## Entry rules" in text
+        for soft, hard in bodies.CAPS.values():
+            assert f"soft {soft}, hard {hard}" in text
+        assert "Interface: none" in text and "Forced by" in text
+    monkeypatch.setitem(bodies.CAPS, "S", (1234, 4321))
+    _, text = call(store, Path("prompts"), "GET", "/prompts/default")
+    assert "spec (S): body soft 1234, hard 4321" in text
+    _, wayfinding = call(store, Path("prompts"), "GET", "/prompts/wayfinding")
+    assert "## Entry rules" not in wayfinding
+
+
 def test_the_default_prompt_points_at_the_reference_tier(store):
     _, body = call(store, Path("prompts"), "GET", "/prompts/default")
     assert "/prompts/reference" in body
