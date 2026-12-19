@@ -844,6 +844,7 @@ def _submit_amendment(
     items = body.get("entries")
     if not isinstance(items, list) or not items:
         raise ServiceError("'entries' must be a non-empty list")
+    items = list(items)  # filled in below (MS-32); the request stays as sent
     slice_name = body.get("slice")
 
     existing = store.load_all(project)
@@ -895,6 +896,12 @@ def _submit_amendment(
         layer = item.get("layer")
         if layer not in ALL_LAYERS:
             raise ServiceError(f"entry layer must be one of {ALL_LAYERS}")
+        if not item.get("title") and item.get("supersedes"):
+            # MS-32 (C-Q9): a replacement with no title keeps the old one.
+            old = next((e for e in existing if str(e.id) == str(item["supersedes"])), None)
+            if old is not None and old.display_title:
+                item = {**item, "title": old.display_title}
+                items[position] = item
         if not item.get("title"):
             raise ServiceError("each entry needs a 'title'")
         # MS-20: caps apply to new amendments only; stored entries are never
@@ -971,8 +978,14 @@ def _submit_amendment(
         )
 
     # A replacement for a sliced entry with no slice named would land
-    # unassigned. Refused with the slice to name, never inherited: where an
-    # entry goes is the author's to say.
+    # unassigned. MS-32 (D15): when every staged entry replaces one in the
+    # same slice, that slice is inherited; otherwise the slice is ambiguous
+    # and the amendment is refused with the slice to name.
+    if not slice_name:
+        owners = {manifest.slice_of(e.supersedes) if e.supersedes else None
+                  for e in staged if e.id.layer != TEST}
+        if len(owners) == 1 and None not in owners:
+            slice_name = owners.pop()
     if not slice_name:
         for entry in staged:
             owner = manifest.slice_of(entry.supersedes) if entry.supersedes else None

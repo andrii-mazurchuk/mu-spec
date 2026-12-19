@@ -35,11 +35,40 @@ def test_a_per_entry_slice_points_at_the_amendment_level_one(store, prompts):
     assert "amendment" in out["error"]
 
 
-def test_replacing_a_sliced_entry_must_name_a_slice(store, prompts):
+def test_pure_supersession_inherits_slice(store, prompts):
+    """MS-32 (D15): when every staged entry replaces one in the same slice,
+    the slice is inherited rather than refused."""
     mid = seed(store, prompts)
     status, out = amend(store, prompts, mid, {**B, "supersedes": "B-01"})
-    assert status == 400
-    assert "listings" in out["error"]
+    assert status == 200, out
+    members = {str(i) for i in store.load_manifest("m").slices["listings"].members}
+    assert out["created"][0] in members
+
+
+def test_mixed_slices_still_refused(store, prompts):
+    from test_server import register_slice
+
+    mid = seed(store, prompts)
+    register_slice(store, "other")
+    _, out = call(store, prompts, "POST", "/projects/m/amendments",
+                  {"in_response_to": mid, "slice": "other", "entries": [
+                      {"layer": "B", "title": "another", "derives_from": ["I-01"]}]})
+    (other_b,) = out["created"]
+    status, out = call(store, prompts, "POST", "/projects/m/amendments",
+                       {"in_response_to": mid, "entries": [
+                           {**B, "supersedes": "B-01"},
+                           {**B, "title": "x", "supersedes": other_b}]})
+    assert status == 400 and "Name the slice" in out["error"]
+
+
+def test_title_inherited(store, prompts):
+    """C-Q9: a replacement with no title takes the old one."""
+    mid = seed(store, prompts)
+    status, out = amend(store, prompts, mid, {"layer": "B", "derives_from": ["I-01"],
+                                              "supersedes": "B-01", "body": "Promise: y."})
+    assert status == 200, out
+    _, entry = call(store, prompts, "GET", f"/projects/m/entries/{out['created'][0]}")
+    assert entry["title"] == "A buyer can search listings"
 
 
 def test_replacing_a_sliced_entry_into_a_named_slice_lands(store, prompts):
