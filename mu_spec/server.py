@@ -1994,6 +1994,8 @@ def _handle(
                             # verified against the wrong one.
                             "store_root": str(store.root().resolve()),
                             "git_sha": sha_fn(),
+                            # MS-76: deploy.sh refuses while this is above 0.
+                            "in_flight": runs.in_flight() if runs is not None else 0,
                         },
                     }
                 ),

@@ -585,6 +585,12 @@ class Runs:
             run = self._runs.get(project)
         return run.snapshot() if run else None
 
+    def in_flight(self) -> int:
+        """Presses (person's, auto_ship, rollback) still running: the deploy
+        guard's number (MS-76, gateway standard 5c83fab)."""
+        with self._lock:
+            return sum(1 for run in self._runs.values() if run.active)
+
 
 def standing(log_path: Path, repo: str) -> tuple[dict[str, dict], set[str]]:
     """What is live on a repository: unit key -> issue, and the edges wired.
