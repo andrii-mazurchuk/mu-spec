@@ -512,6 +512,18 @@ def _tools() -> list[dict[str, Any]]:
             ("project", "iid"),
         ),
         tool(
+            "retarget_issue",
+            "Move an issue whose target was superseded onto the live head of "
+            "that target's supersession chain (list_issues shows it as "
+            "`successor`). There is no target to pass: anywhere else is a "
+            "new issue. Refused when the target is still live, or when the "
+            "chain forks. The old target stays in the issue's history.",
+            "POST",
+            "/projects/{project}/issues/{iid}/retarget",
+            {"project": s, "iid": s},
+            ("project", "iid"),
+        ),
+        tool(
             "get_reconciliation",
             "The open issue queue grouped into one repair batch per target "
             "slice, in dependency order. Run this after every wave, not once "
@@ -1596,6 +1608,11 @@ _ROUTES: list[tuple[str, "re.Pattern[str]", str]] = [
         re.compile(rf"^/projects/{_P}/issues/(?P<iid>[A-Za-z0-9_-]+)/close$"),
         "close_issue",
     ),
+    (
+        "POST",
+        re.compile(rf"^/projects/{_P}/issues/(?P<iid>[A-Za-z0-9_-]+)/retarget$"),
+        "retarget_issue",
+    ),
     ("GET", re.compile(rf"^/projects/{_P}/reconcile$"), "reconcile"),
     # Analysis. Reported, never enforced -- no gate fires on any of it.
     ("GET", re.compile(rf"^/projects/{_P}/slicing/candidates$"), "candidates"),
@@ -1990,6 +2007,10 @@ def _handle(
                     )
                 ),
             )
+
+        if name == "retarget_issue":
+            return 200, JSON, json.dumps(service.retarget_issue(
+                store, issues, project, params["iid"], now_fn, events, actor))
 
         if name == "reconcile":
             return (
