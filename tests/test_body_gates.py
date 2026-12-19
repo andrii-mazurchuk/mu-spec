@@ -427,6 +427,34 @@ def test_epoch1_id_form_unchanged():
     assert _ids(imports_gate(old_bare), BAD_IMPORT) == []
 
 
+# -- MS-42: the verbatim member rule (G-Q3, G-Q4) ------------------------------
+
+
+def test_member_rule_verbatim_any_language():
+    """`X.y` in an entry's fences, where X is a whole token in a dependency's
+    fence and y is in none: reported, in any language, never blocking."""
+    from mu_spec.gates import MISSING_MEMBER, missing_members
+
+    ts_producer = "```ts\nexport class Cell {\n  rates: number;\n}\n```"
+    user = "Imports: Cell\n\n```ts\nconst n = Cell.n_drones; const r = Cell.rates;\n```"
+    g = _graph(_s("S-01", ts_producer), _s("S-02", user, depends_on="S-01"))
+    found = missing_members(g)
+    assert _ids(found, MISSING_MEMBER) == ["S-02"]
+    assert "Cell.n_drones" in _detail(found, MISSING_MEMBER)
+    assert "rates" not in _detail(found, MISSING_MEMBER)
+    assert MISSING_MEMBER not in service._BLOCKING
+    # X unknown to the dependencies: not this rule's business.
+    other = _graph(_s("S-01", ts_producer),
+                   _s("S-02", "```py\nos.path.join(a)\n```", depends_on="S-01"))
+    assert missing_members(other) == []
+
+
+def test_unknown_member_is_dropped(store, prompts):
+    seed(store, prompts)
+    _, out = call(store, prompts, "GET", "/projects/m/gates?kinds=unknown_member")
+    assert out["dropped"] == ["unknown_member"]
+
+
 def test_missing_section_blocks_an_amendment(store, prompts):
     mid = seed(store, prompts)
     status, out = call(store, prompts, "POST", "/projects/m/amendments",

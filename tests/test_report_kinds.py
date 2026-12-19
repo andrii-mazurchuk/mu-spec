@@ -6,10 +6,7 @@ from __future__ import annotations
 
 from mu_spec import service
 from mu_spec.body import legacy_imports
-from mu_spec.gates import (
-    UNKNOWN_MEMBER,
-    unknown_members,
-)
+from mu_spec.gates import MISSING_MEMBER
 from mu_spec.graph import Entry, Graph
 from mu_spec.identifiers import parse
 from mu_spec.slice_gates import (
@@ -51,7 +48,7 @@ def _code(text):
     return f"```python\n{text}\n```"
 
 
-NEW_KINDS = (UNKNOWN_MEMBER, NO_MODULE, SAME_WAVE_EDGE, UNDECLARED_TEST_PATH)
+NEW_KINDS = (MISSING_MEMBER, NO_MODULE, SAME_WAVE_EDGE, UNDECLARED_TEST_PATH)
 
 
 # -- undeclared_test_path (10-28) --------------------------------------------
@@ -116,39 +113,8 @@ def test_no_new_kind_ever_blocks():
 # G-Q3): both parsed a language, which the spec must not.
 
 
-# -- M6 ----------------------------------------------------------------------
-
-
-_CELL = _code("@dataclass(frozen=True)\nclass Cell:\n    rates: float\n    anchor: int\n\n"
-              "    def dt(self) -> float: ...")
-
-
-def test_reading_a_field_the_producer_does_not_declare_is_reported():
-    g = Graph([
-        _e("S-01", _CELL),
-        _e("S-02", _code('ChannelSpec("command", "<f8", (cell.n_drones, 3))\n'
-                         "x = cell.rates; y = cell.dt()"), "S-01"),
-    ])
-    found = unknown_members(g)
-    assert _ids(found, UNKNOWN_MEMBER) == ["S-02"]
-    assert "Cell.n_drones" in found[0].detail and "rates" not in found[0].detail
-    assert "S-01" in found[0].detail
-
-
-def test_a_class_with_an_unknown_base_is_never_judged():
-    g = Graph([
-        _e("S-01", _code("class Cell(Base):\n    rates: float")),
-        _e("S-02", "`cell.n_drones`"),
-    ])
-    assert unknown_members(g) == []
-
-
-def test_file_names_and_dunders_are_not_member_reads():
-    g = Graph([
-        _e("S-01", _code("class Plant:\n    t: float")),
-        _e("S-02", "writes `plant.py`; `Plant.__post_init__` raises"),
-    ])
-    assert unknown_members(g) == []
+# M6 (unknown_member, a Python class reader) was replaced in MS-42 by the
+# verbatim member rule `missing_member`: see tests/test_body_gates.py.
 
 
 # -- M10 ---------------------------------------------------------------------

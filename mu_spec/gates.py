@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import re
 from typing import Callable
 
 from mu_spec import body
@@ -112,7 +113,9 @@ RETIRED_MENTION = "retired_mention"
 # M4: a name a spec uses or imports that no live spec defines.
 UNDEFINED_NAME = "undefined_name"
 # M6: a spec reads a member a producer's class does not declare.
-UNKNOWN_MEMBER = "unknown_member"
+UNKNOWN_MEMBER = "unknown_member"  # dropped in MS-42: a Python class reader
+# MS-42: `X.y` where X is in a dependency's fence and y in none (verbatim).
+MISSING_MEMBER = "missing_member"
 # M9 (every B/A observable produced by an S) was built and dropped 10-24: on
 # DARK it caught 0 of 2 cases and never fired -- B and A bodies there carry no
 # code names, and the real faults were semantic. That belongs to the audits.
@@ -559,72 +562,46 @@ def retired_mentions(graph: Graph) -> list[Finding]:
     return findings
 
 
-# -- read out of code: reported, never refused (D3) ---------------------------
-#
-# Each of these is a regex over stubs and fragments, so each is a proxy, and a
-# proxy never gates (CLAUDE.md). Every one leans towards silence: a name it
-# cannot place is dropped rather than flagged. The DARK replay is where their
-# noise is measured (replay/README.md).
+# -- the verbatim member rule: reported, never refused (MS-42, G-Q3/G-Q4) ----
 
-code = functools.lru_cache(maxsize=8192)(body.code_facts)
-
-
-def _specs(graph: Graph) -> list[Entry]:
-    return [e for e in graph.entries() if e.id.layer == SPEC and isinstance(e.body, str)]
+# ponytail: X is a CamelCase name (a type, near-universally) and y is not a
+# file extension. That drops module and global reads (`os.nice`,
+# `JSON.stringify`, `config.py`) at the cost of instance reads
+# (`manifest.pending`). Measured on 9 corpora (12-19): 63 hits unfiltered,
+# mostly stdlib/globals/paths; 3 filtered, 2 of them real.
+_MEMBER_READ = re.compile(r"(?<![\w.])([A-Z]\w*[a-z]\w*)\.([A-Za-z_]\w*)")
+_FILE_EXTENSIONS = frozenset("py ts tsx js jsx json jsonl md toml yaml yml txt csv go rs java".split())
 
 
-# A file name read as `x.attr` (`plant.py`) is not a member read.
-_EXTENSIONS = frozenset("py json jsonl toml md npy npz txt yaml yml png csv cfg ini lock".split())
-# Bases whose members are all declared in the class itself. Any other base
-# may carry the member, so a class with one is never judged.
-_PLAIN_BASES = frozenset({"Protocol", "NamedTuple", "StrEnum", "Enum", "IntEnum", "TypedDict", "object"})
-
-
-def _camel(name: str) -> str:
-    return "".join(p[:1].upper() + p[1:] for p in name.split("_") if p)
-
-
-def unknown_members(graph: Graph) -> list[Finding]:
-    """M6: a spec reads `x.attr` -- `cell.n_drones`, `Cell.n_drones` --
-    where `Cell` is a class another live spec declares, and no declaration of
-    it has that member. DARK's S-77 sized a channel by `cell.n_drones`; the
-    `Cell` of S-38 had no such field.
-
-    The variable is matched to the class by name only (`run_config` ->
-    `RunConfig`), members are pooled over every live declaration of the
-    class, and a class with a base outside `_PLAIN_BASES`, or with no members
-    read, is never judged."""
-    specs = _specs(graph)
-    members: dict[str, set[str]] = {}
-    bases: dict[str, set[str]] = {}
-    owners: dict[str, list[str]] = {}
-    for entry in specs:
-        for name, base, ms in code(entry.body).classes:
-            members.setdefault(name, set()).update(ms)
-            bases.setdefault(name, set()).update(base)
-            owners.setdefault(name, []).append(str(entry.id))
+def missing_members(graph: Graph) -> list[Finding]:
+    """`X.y` in an entry's code fences where X is a whole token in a code
+    fence of one of its dependencies and y is in none of them: it reads a
+    member its producers never wrote down. Verbatim tokens only, any
+    language; a proxy, so it reports and never gates (D3)."""
     findings: list[Finding] = []
-    for entry in specs:
-        facts = code(entry.body)
-        own = {c for c, _, _ in facts.classes}
+    for entry in graph.entries():
+        if not entry.depends_on:
+            continue
+        fences = [body.fence_text(d.body) for d in map(graph.get, entry.depends_on) if d is not None]
+        if not fences:
+            continue
         bad: list[str] = []
-        for var, attr in facts.attributes:
-            cls = var if var[:1].isupper() else _camel(var)
-            if (
-                var == "self" or attr.startswith("__") or attr in _EXTENSIONS
-                or cls in own or cls not in members or not members[cls]
-                or bases[cls] - _PLAIN_BASES or attr in members[cls]
-            ):
+        for x, y in _MEMBER_READ.findall(body.fence_text(entry.body)):
+            if y in _FILE_EXTENSIONS:
                 continue
-            bad.append(f"`{cls}.{attr}` ({', '.join(owners[cls])} declares {cls})")
+            if any(_token(x, f) for f in fences) and not any(_token(y, f) for f in fences):
+                bad.append(f"{x}.{y}")
         if bad:
             findings.append(Finding(
-                UNKNOWN_MEMBER, entry.id,
-                f"reads {'; '.join(dict.fromkeys(bad))}, but no declaration of the "
-                "class has that member -- add it to the producer (an issue against "
-                "it), or read what the producer does declare",
-            ))
+                MISSING_MEMBER, entry.id,
+                f"reads {', '.join(dict.fromkeys(bad))}, but no code fence of its "
+                f"dependencies ({', '.join(map(str, entry.depends_on))}) names that member "
+                "-- add it to the producer (an issue against it), or read what it declares"))
     return findings
+
+
+def _token(name: str, text: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) is not None
 
 
 def missing_sections(graph: Graph) -> list[Finding]:
@@ -663,7 +640,7 @@ def admission_gates(graph: Graph) -> list[Finding]:
         + imports(graph)
         + missing_sections(graph)
         + two_successors(graph)
-        + unknown_members(graph)
+        + missing_members(graph)
     )
     return sorted(findings, key=lambda f: (sort_key(f.id), f.kind))
 
@@ -686,6 +663,7 @@ _REMEDIES = {
     RETIRED_MENTION: "cite the live id (rendered as 'X (was Y)' until restated)",
     UNDEFINED_NAME: "check the name against the code fences of its dependencies",
     UNKNOWN_MEMBER: "check the member against the class its dependency declares",
+    MISSING_MEMBER: "add the member to the producer, or read what it declares",
     "overlapping_membership": "keep each entry in exactly one slice",
     "bad_module_import": "declare the imported module, or depend on the entry it implements",
     "split_ownership": "give the file one owning slice, or split it",
@@ -697,7 +675,7 @@ _REMEDIES = {
 ALL_KINDS = tuple(_REMEDIES)
 # MS-41 (G-Q1, G-Q3): kinds that parsed a language, no longer computed. A
 # check_gates `kinds=` naming one answers `dropped`, never an error.
-DROPPED_KINDS = (UNDEFINED_NAME, "sweep_collision", UNLINKED_MENTION)
+DROPPED_KINDS = (UNDEFINED_NAME, "sweep_collision", UNLINKED_MENTION, UNKNOWN_MEMBER)
 
 
 def remedy(kind: str, detail: str) -> str:
