@@ -1088,10 +1088,13 @@ def _tools() -> list[dict[str, Any]]:
             "create them) are what this press would ship without tests; "
             "always present, empty when clean, never a refusal. Starting an "
             "emission is a person's decision and is not offered here -- "
-            "except under a delegation, through auto_ship.",
+            "except under a delegation, through auto_ship. `tail=N` adds "
+            "`journal` (the last N Ship journal rows: every tracker write, "
+            "before and after) and `holds` (issues a `mu-spec:editing` hold "
+            "may still sit on), both read from the journal, never GitHub.",
             "GET",
             "/projects/{project}/emit",
-            {"project": s},
+            {"project": s, "tail": {"type": "integer"}},
             ("project",),
         ),
         tool(
@@ -2169,7 +2172,7 @@ def _handle(
             # with a press (M30).
             return 200, JSON, json.dumps({
                 **service.get_emission(store, project, runs,
-                                       identity_client=identity_client),
+                                       identity_client=identity_client, query=query),
                 "build": sha_fn()})
 
         if name == "set_labels":

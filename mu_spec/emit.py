@@ -285,35 +285,55 @@ class Journaled:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     def pending(self, repo: str) -> "tuple[list[dict], list[int]]":
-        """What a dead press left: `before` rows with no `after` (nor a later
-        `resolved`), and the issues a hold may still sit on -- added and
-        never removed or released (MS-61)."""
-        try:
-            text = self._path.read_text(encoding="utf-8")
-        except OSError:
-            return [], []
-        rows = [json.loads(line) for line in text.split("\n") if line.strip()]
-        closed = {r["id"] for r in rows if r.get("phase") in ("after", "resolved") and r.get("id")}
-        failed = {r["id"] for r in rows if r.get("phase") == "after" and r.get("ok") is False}
-        unmatched, holds = [], {}
-        for r in rows:
-            if r.get("phase") == "resolved" and r.get("op") == "hold":
-                holds.pop(r.get("number"), None)
-            if r.get("phase") != "before" or r.get("repo") != repo:
-                continue
-            if r["id"] not in closed:
-                unmatched.append(r)
-            if r["id"] in failed:
-                continue
-            if r.get("op") == "add_labels" and HOLD_LABEL in (r.get("labels") or ()):
-                holds[r.get("number")] = True
-            elif r.get("op") == "remove_label" and r.get("labels") == HOLD_LABEL \
-                    and r["id"] in closed:
-                holds.pop(r.get("number"), None)
-        return unmatched, [n for n in holds if n is not None]
+        return journal_pending(self._path, repo)
 
     def resolve(self, row: dict) -> None:
         self._write({**row, "phase": "resolved", "at": self._now()})
+
+
+def _journal_rows(path: Path) -> list[dict]:
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return [json.loads(line) for line in text.split("\n") if line.strip()]
+
+
+def journal_tail(log_path: Path, n: int) -> list[dict]:
+    """The last `n` journal rows beside this emission log (MS-68, D22)."""
+    rows = _journal_rows(Path(log_path).parent / JOURNAL_FILE)
+    return rows[-n:] if n > 0 else []
+
+
+def journal_holds(log_path: Path, repo: str) -> list[int]:
+    """Issues a `mu-spec:editing` hold may still sit on, from the journal
+    alone -- never a tracker call (MS-68, D19)."""
+    return journal_pending(Path(log_path).parent / JOURNAL_FILE, repo)[1]
+
+
+def journal_pending(path: Path, repo: str) -> "tuple[list[dict], list[int]]":
+    """What a dead press left: `before` rows with no `after` (nor a later
+    `resolved`), and the issues a hold may still sit on -- added and never
+    removed or released (MS-61)."""
+    rows = _journal_rows(path)
+    closed = {r["id"] for r in rows if r.get("phase") in ("after", "resolved") and r.get("id")}
+    failed = {r["id"] for r in rows if r.get("phase") == "after" and r.get("ok") is False}
+    unmatched, holds = [], {}
+    for r in rows:
+        if r.get("phase") == "resolved" and r.get("op") == "hold":
+            holds.pop(r.get("number"), None)
+        if r.get("phase") != "before" or r.get("repo") != repo:
+            continue
+        if r["id"] not in closed:
+            unmatched.append(r)
+        if r["id"] in failed:
+            continue
+        if r.get("op") == "add_labels" and HOLD_LABEL in (r.get("labels") or ()):
+            holds[r.get("number")] = True
+        elif r.get("op") == "remove_label" and r.get("labels") == HOLD_LABEL \
+                and r["id"] in closed:
+            holds.pop(r.get("number"), None)
+    return unmatched, [n for n in holds if n is not None]
 
 
 def _resume(client: "Journaled", repo: str) -> dict:

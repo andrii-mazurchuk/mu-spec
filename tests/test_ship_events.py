@@ -80,3 +80,27 @@ def test_rollback_writes_no_ship_event(env):
     status, payload = call("POST", f"/projects/{P}/emit/rollback", {"cut_seq": 1}, runs=runs)
     assert status == 202, payload
     assert _ship_events(events, payload["run_id"]) == []
+
+
+def test_emission_tail_and_holds(env):
+    """D19/D22 (MS-68): `tail=N` adds the last N journal rows and the issues a
+    hold may still sit on, read from the journal -- never from GitHub. Without
+    it the reply is today's (the default flips in MS-83)."""
+    import json
+
+    store, gh, events, call = env
+    journal = store.emissions_path(P).parent / "ship-journal.jsonl"
+    repo = store.load_manifest(P).repo
+    rows = [{"id": "a", "phase": "before", "op": "add_labels", "repo": repo, "number": 7,
+             "labels": ["mu-spec:editing"]},
+            {"id": "a", "phase": "after", "ok": True},
+            {"id": "b", "phase": "before", "op": "update_issue", "repo": repo, "number": 7}]
+    journal.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    calls_before = len(getattr(gh, "calls", []) or [])
+
+    _, plain = call("GET", f"/projects/{P}/emit")
+    assert "journal" not in plain and "holds" not in plain
+    _, out = call("GET", f"/projects/{P}/emit?tail=2")
+    assert [r["id"] for r in out["journal"]] == ["a", "b"]
+    assert out["holds"] == [{"number": 7}]
+    assert len(getattr(gh, "calls", []) or []) == calls_before, "no tracker call"
