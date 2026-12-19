@@ -3810,7 +3810,8 @@ def auto_ship_cut(
 
 
 def get_emission(
-    store: ProjectStore, project: str, runs=None, identity_client=None
+    store: ProjectStore, project: str, runs=None, identity_client=None,
+    query: dict | None = None,
 ) -> dict:
     """How far an emission has got, and what earlier ones created.
 
@@ -3862,7 +3863,21 @@ def get_emission(
                    "held": sum(1 for k in keys if k not in already and k not in create)}
 
     manifest = store.load_manifest(project)
+    # MS-68 (D19, D22): the journal's tail and the holds it says may still
+    # sit on issues, on request -- read from the journal, never GitHub. The
+    # default reply is unchanged until MS-83.
+    tailed: dict = {}
+    raw_tail = (query or {}).get("tail")
+    if raw_tail not in (None, ""):
+        try:
+            n = max(0, int(raw_tail))
+        except (TypeError, ValueError) as exc:
+            raise ServiceError("'tail' must be a whole number") from exc
+        tailed = {"journal": emitting.journal_tail(store.emissions_path(project), n),
+                  "holds": [{"number": h} for h in emitting.journal_holds(
+                      store.emissions_path(project), manifest.repo or "")]}
     return {
+        **tailed,
         "project": project,
         "running": bool(snapshot and snapshot.get("phase") == "running"),
         **(snapshot or {}),
