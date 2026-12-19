@@ -2119,13 +2119,28 @@ def _raise_issue(
     }
 
 
-def list_issues(issues: IssueLog, project: str, query: dict) -> dict:
+def _with_target_state(row: dict, graph: Graph) -> dict:
+    """Is the issue's target still live, and if not, where did its lineage
+    go (IM-Q2 B). Computed on read, report-only: nothing auto-closes."""
+    try:
+        target = parse(row["target"])
+    except InvalidIdentifier:
+        return {**row, "target_live": False, "successor": None}
+    live = target in graph
+    head = None if live or graph.superseded_by(target) is None \
+        else live_successor(graph, target)
+    return {**row, "target_live": live, "successor": str(head) if head else None}
+
+
+def list_issues(store: ProjectStore, issues: IssueLog, project: str, query: dict) -> dict:
     rows = issues.list(
         project=project,
         status=query.get("status"),
         target_slice=query.get("slice"),
     )
-    return {"project": project, "issues": [i.to_json() for i in rows],
+    graph = store.load_graph(project)
+    return {"project": project,
+            "issues": [_with_target_state(i.to_json(), graph) for i in rows],
             "deferred": len(issues.list(project=project, status=DEFERRED))}
 
 
@@ -2186,7 +2201,9 @@ def get_reconciliation(store: ProjectStore, issues: IssueLog, project: str) -> d
     )
     return {
         "project": project,
-        "batches": [b.to_json() for b in batches],
+        "batches": [{**b.to_json(),
+                     "issues": [_with_target_state(i.header(), graph) for i in b.issues]}
+                    for b in batches],
         "escalations": [
             {"issue": e.issue, "reason": e.reason, "detail": e.detail}
             for e in escalations
