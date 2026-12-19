@@ -25,7 +25,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
 from mu_spec import (
-    dashboard, docs, emit as emitting, github, lifecycle as lc, service, units,
+    body as bodies, dashboard, docs, emit as emitting, github, lifecycle as lc, service, units,
 )
 from mu_spec.service import AUDIT_LAYERS, AUDIT_OUTCOMES, ServiceError
 from mu_spec.identifiers import ALL_LAYERS, INTENT, LAYER_NAMES, SEPARATOR_CLASS
@@ -1457,9 +1457,14 @@ def read_prompt(prompts_dir: Path, tier: str) -> str | None:
     if tier not in PROMPT_TIERS:
         return None
     try:
-        return (prompts_dir / f"{tier}.md").read_text(encoding="utf-8")
+        text = (prompts_dir / f"{tier}.md").read_text(encoding="utf-8")
     except OSError:
         return None
+    # MS-25 (E-Q2, D24): the entry rules, generated from the constants the
+    # gates use, so a peer's description never drifts from what refuses.
+    if tier in ("default", "reference"):
+        text = text.rstrip("\n") + "\n\n" + bodies.rules_text()
+    return text
 
 
 _ROUTES: list[tuple[str, "re.Pattern[str]", str]] = [
