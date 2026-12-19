@@ -488,6 +488,33 @@ def test_each_transition_appends_a_line_with_at_and_by(tmp_path):
     ]
 
 
+# -- MS-52: raised_while -------------------------------------------------------
+
+
+def test_round_from_raised_while(tmp_path):
+    """A repair that raises an issue names the issue it was repairing; the
+    round is computed from that, never counted by the caller (D28)."""
+    log = _log(tmp_path)
+    log.raise_issue(_body(), "listings", _clock)
+    second = log.raise_issue(_body(raised_while="iss-0001"), "listings", _clock)
+    third = log.raise_issue(_body(raised_while="iss-0002"), "listings", _clock)
+    assert (second.round, third.round) == (2, 3)
+
+
+def test_client_round_ignored_with_raised_while(tmp_path):
+    log = _log(tmp_path)
+    log.raise_issue(_body(), "listings", _clock)
+    issue = log.raise_issue(_body(raised_while="iss-0001", round=7), "listings", _clock)
+    assert issue.round == 2
+    assert log.raise_issue(_body(round=2), "listings", _clock).round == 2
+
+
+def test_raised_while_an_unknown_issue_is_refused(tmp_path):
+    log = _log(tmp_path)
+    with pytest.raises(IssueError, match="iss-0009"):
+        log.raise_issue(_body(raised_while="iss-0009"), "listings", _clock)
+
+
 # -- MS-51: deferred -----------------------------------------------------------
 
 

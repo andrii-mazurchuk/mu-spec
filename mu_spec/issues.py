@@ -210,6 +210,17 @@ class IssueLog:
             )
 
         issues = self._read()
+        round_ = max(1, int(body.get("round", 1)))
+        if body.get("raised_while"):
+            # The round is computed from the issue being repaired, never
+            # counted by the caller (D28): a client round is ignored here.
+            cause = next((i for i in issues if i.id == body["raised_while"]
+                          and i.project == project), None)
+            if cause is None:
+                raise IssueError(
+                    f"raised_while: {body['raised_while']!r} is not an issue "
+                    f"of project {project!r}")
+            round_ = cause.round + 1
         issue = Issue(
             id=f"iss-{len(issues) + 1:04d}",
             project=project,
@@ -219,7 +230,7 @@ class IssueLog:
             kind=kind,
             claim=claim.strip(),
             assumption=body.get("assumption", ""),
-            round=max(1, int(body.get("round", 1))),
+            round=round_,
             at=now_fn(),
         )
         self._append(issue)

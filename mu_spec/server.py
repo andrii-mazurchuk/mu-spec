@@ -458,8 +458,9 @@ def _tools() -> list[dict[str, Any]]:
             "meaning, so you make it and this unit records it. Put the "
             "claim on one line -- the router reads headers only -- and put "
             "what you assumed in `assumption`. `raised_by` names the slice "
-            "or session raising it; `round` is the reconciliation round, "
-            "omitted unless you are re-raising inside one. **Send an "
+            "or session raising it. Raising this while repairing another "
+            "issue? Send `raised_while: iss-N` and the round is computed "
+            "(N's round + 1; a `round` you send is then ignored). **Send an "
             "`idempotency_key`** (any unique string, e.g. a uuid) whenever "
             "you might retry: a call can time out and still land, and a "
             "retry without a key files the issue twice. The same key in "
@@ -475,6 +476,7 @@ def _tools() -> list[dict[str, Any]]:
                 "assumption": s,
                 "raised_by": s,
                 "round": {"type": "integer"},
+                "raised_while": s,
                 "idempotency_key": s,
             },
             ("project", "target", "kind", "claim"),
