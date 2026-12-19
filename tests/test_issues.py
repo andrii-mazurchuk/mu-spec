@@ -583,6 +583,29 @@ def test_retarget_live_target_refused(tmp_path):
     assert "live" in out["error"]
 
 
+# -- MS-56: stale-target close by lineage --------------------------------------
+
+
+def test_close_stale_target_with_lineage_produced(tmp_path):
+    """D14, §4 item 14 default: report `lineage_ok`, never refuse."""
+    store, prompts, _, call = _served(tmp_path)
+    new_b = _supersede_b01(store, prompts, call)
+    for claim in ("a", "b"):
+        call(store, prompts, "POST", "/projects/m/issues",
+             {"target": "B-01", "kind": "additive", "claim": claim})
+    status, ok = call(store, prompts, "POST", "/projects/m/issues/iss-0002/close",
+                      {"status": "resolved", "produced": [new_b]})
+    assert (status, ok["lineage_ok"]) == (200, True)
+    status, off = call(store, prompts, "POST", "/projects/m/issues/iss-0003/close",
+                       {"status": "resolved", "produced": ["S-01"]})
+    assert (status, off["lineage_ok"]) == (200, False)
+    call(store, prompts, "POST", "/projects/m/issues",
+         {"target": "S-01", "kind": "additive", "claim": "live"})
+    _, live = call(store, prompts, "POST", "/projects/m/issues/iss-0004/close",
+                   {"status": "resolved", "produced": []})
+    assert "lineage_ok" not in live
+
+
 # -- MS-52: raised_while -------------------------------------------------------
 
 

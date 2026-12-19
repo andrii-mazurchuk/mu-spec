@@ -2197,6 +2197,7 @@ def close_issue(
     now_fn: Callable[[], float] = lambda: 0.0,
     actor: str = "unknown",
     events: Lifecycle | None = None,
+    store: ProjectStore | None = None,
 ) -> dict:
     at = now_fn()
     try:
@@ -2222,7 +2223,30 @@ def close_issue(
             by=actor,
             actor=actor,
         )
-    return issue.to_json()
+    out = issue.to_json()
+    if store is not None and issue.status == RESOLVED:
+        lineage = _lineage_of(store.load_graph(issue.project), issue.target)
+        if lineage is not None:
+            # D14, §4 item 14: reported, never refused -- spec.ruling closes
+            # with notes and nothing produced.
+            out["lineage_ok"] = bool(
+                lineage & set(out["resolution"].get("produced") or []))
+    return out
+
+
+def _lineage_of(graph: Graph, target: str) -> set[str] | None:
+    """The successor chain of a retired target, or None while it is live
+    (or not an entry at all)."""
+    try:
+        step = parse(target)
+    except InvalidIdentifier:
+        return None
+    if step in graph or graph.superseded_by(step) is None:
+        return None
+    chain: set[str] = set()
+    while (step := graph.superseded_by(step)) is not None and str(step) not in chain:
+        chain.add(str(step))
+    return chain
 
 
 def get_reconciliation(store: ProjectStore, issues: IssueLog, project: str) -> dict:
