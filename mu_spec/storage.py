@@ -103,8 +103,10 @@ IDEMPOTENCY_FILE = "idempotency.jsonl"
 # and rewritten, and a pending one was settled by the load just before.
 # The Ship write-ahead journal (MS-60): beside the emission log, written by emit.
 JOURNAL_FILE = "ship-journal.jsonl"
+# MS-71: the last GitHub listing of this project's open issues, with checked_at.
+GITHUB_CACHE_FILE = "github-cache.json"
 NOT_FORKED = (UNITS_FILE, EMISSIONS_FILE, IDEMPOTENCY_FILE, MANIFEST_FILE, PENDING_FILE,
-              JOURNAL_FILE)
+              JOURNAL_FILE, GITHUB_CACHE_FILE)
 # Exactly what a route's project segment accepts, so a fork is always reachable.
 _PROJECT_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -959,7 +961,21 @@ class ProjectStore:
 
     # Delivery and bookkeeping files: writing one does not change the graph.
     _NOT_GRAPH = (UNITS_FILE, EMISSIONS_FILE, JOURNAL_FILE, IDEMPOTENCY_FILE,
-                  PROPOSAL_FILE, PENDING_FILE)
+                  PROPOSAL_FILE, PENDING_FILE, GITHUB_CACHE_FILE)
+
+    def load_github_cache(self, project: str) -> dict:
+        """MS-71: {} when never refreshed or unreadable -- absence is normal."""
+        try:
+            return json.loads((self._project_dir(project) / GITHUB_CACHE_FILE)
+                              .read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def save_github_cache(self, project: str, cache: dict) -> None:
+        path = self._project_dir(project) / GITHUB_CACHE_FILE
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
 
     def file_stats(self, project: str) -> dict:
         """MS-70: a project's bytes on disk, its last write, and the last

@@ -1891,6 +1891,8 @@ def test_every_route_an_agent_could_call_is_declared(store, prompts):
         # /stats' heavy half (11-10): structural aggregates for whoever reviews
         # the unit, like /stats itself. No agent needs it to do work.
         "structure": None,
+        # The gateway's schedule poke (MS-71), like /stats: not agent work.
+        "trigger": None,
         "get_repo": "get_repo",
         "get_labels": "get_labels",
         # Project-wide config, like set_repo: the read is offered so an agent

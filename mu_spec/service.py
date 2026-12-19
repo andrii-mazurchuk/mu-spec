@@ -4194,6 +4194,42 @@ def audit_diff(store: ProjectStore, project: str, body: dict) -> dict:
     return {"project": project, **audit(touched, editable)}
 
 
+GITHUB_REFRESH_S = 600  # MS-71 (ST): at most every 10 minutes unless forced
+
+
+def refresh_github(store: ProjectStore, client, now_fn: Callable[[], float],
+                   force: bool = False) -> dict:
+    """POST /trigger (MS-71): one `open_issues` listing per project with a
+    repo, stored with `checked_at`. Unreachable, no token, or no client: the
+    last answer is kept, never cleared -- absence of an answer is not an
+    empty repository. Read-only on GitHub."""
+    if client is None and os.environ.get(TOKEN_ENV, "").strip():
+        client = github.GitHub(os.environ[TOKEN_ENV].strip())
+    out = {"refreshed": [], "kept": [], "fresh": []}
+    now = now_fn()
+    for project in store.list_projects():
+        repo = store.load_manifest(project).repo
+        if not repo:
+            continue
+        last = store.load_github_cache(project)
+        if not force and last.get("repo") == repo and \
+                now - float(last.get("checked_at") or 0) < GITHUB_REFRESH_S:
+            out["fresh"].append(project)
+            continue
+        found = emitting._open_by_key(client, repo, project) if client is not None else None
+        if found is None:
+            out["kept"].append(project)
+            continue
+        store.save_github_cache(project, {
+            "repo": repo, "checked_at": now,
+            "open": {key: [{"number": int(i["number"]),
+                            "labels": [str(l) for l in i.get("labels") or ()]}
+                           for i in issues] for key, issues in sorted(found.items())},
+        })
+        out["refreshed"].append(project)
+    return out
+
+
 def _cached_sound(graph: Graph, manifest: Manifest) -> "bool | None":
     with _PER_GRAPH_LOCK:
         found = _BY_GRAPH.get(graph, {}).get(("gates", manifest.to_json()))
@@ -4243,6 +4279,11 @@ def unit_metrics(
         except emitting.EmissionError:
             standing, history = {}, []
         open_units = sum(1 for r in standing.values() if not r.get("settled"))
+        # MS-71: GitHub's own answer, when the cache holds one for this repo.
+        cache = store.load_github_cache(project)
+        checked_at = None
+        if cache.get("checked_at") is not None and cache.get("repo") == manifest.repo:
+            open_units, checked_at = len(cache.get("open") or {}), cache["checked_at"]
         last_ship = max((e.at for e in history), default=None)
         changed = last_ship is None or (files["graph_write"] or 0) > last_ship
         if opens or sound is False or unmodded:
@@ -4261,7 +4302,7 @@ def unit_metrics(
             "oldest_open_age": (now - min(i.at for i in opens)) if opens else None,
             # From the emission record until the GitHub cache (MS-71) lands.
             "open_work_units": open_units,
-            "checked_at": None,
+            "checked_at": checked_at,
             "last_write": files["last_write"],
             "sound": sound,
             "bytes": files["bytes"],
