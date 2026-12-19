@@ -68,7 +68,7 @@ from mu_spec.issues import LIVE as LIVE_ISSUE, OPEN, RESOLVED, IssueError, Issue
 from mu_spec import lifecycle as lc
 from mu_spec.lifecycle import Lifecycle
 from mu_spec.metrics import change_locality, corrections_by_layer, structural
-from mu_spec.planning import audit, plan, spec_diff
+from mu_spec.planning import audit, plan, spec_diff, word_hunks
 from mu_spec.reconcile import route
 from mu_spec.slice_gates import (
     BAD_MODULE_IMPORT,
@@ -1940,8 +1940,28 @@ def get_context(
               - _PER_RELATION_SLACK * len(wanted))
     reduced: dict[str, dict] = {}
 
+    def upstream(ident: Identifier) -> dict:
+        """MS-39: a stranded target sees what changed in each retired entry
+        it hangs from -- the direct hop to its successor only (D1)."""
+        stranded = state["stranded"].get(str(ident))
+        if not stranded:
+            return {}
+        hops = []
+        for retired in stranded["stranded_by"]:
+            old_id = parse(retired)
+            new_id = graph.superseded_by(old_id)
+            old_e, new_e = graph.get(old_id), graph.get(new_id) if new_id else None
+            if old_e is None or new_e is None:
+                continue
+            hunks = word_hunks(old_e.body, new_e.body)
+            hops.append({"old_id": retired, "new_id": str(new_id),
+                         **({"hunks": hunks} if hunks is not None else {"old_body": old_e.body})})
+        return {"upstream_changed": hops} if hops else {}
+
     target, given = _fit(
-        lambda lv: [i if isinstance(i, dict) else row(i[0], lv, i[1]) for i in items],
+        lambda lv: [i if isinstance(i, dict)
+                    else row(i[0], lv, {**i[1], **(upstream(i[0]) if lv != "ids" else {})})
+                    for i in items],
         detail, budget, "ids")
     out["target"] = target
     budget -= len(json.dumps(target))

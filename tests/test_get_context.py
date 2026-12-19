@@ -4,6 +4,7 @@ MS-12: selectors, detail levels, the overview, the batch read."""
 
 from __future__ import annotations
 
+from mu_spec.identifiers import parse
 from test_server import _unsound, call, comply, prompts, seed, store  # noqa: F401  (fixtures)
 
 
@@ -256,6 +257,25 @@ def test_importer_row_says_what_it_uses(store, prompts):
                                            "body": "Imports: Index\n\n```py\nY = 1\n```"})
     (row,) = ctx(store, prompts, f"?ids={prod}&relations=importers")["relations"]["importers"]
     assert row["id"] == user and row["uses"] == ["Index"]
+
+
+def test_diff_direct_hop_only(store, prompts):
+    """MS-39 (C-Q3, D1): a stranded target carries what changed in the
+    retired entry it hangs from -- the direct hop to its successor -- as
+    word hunks; an entry merely outdated below it gets only the marker."""
+    mid = seed(store, prompts)
+    (t1,) = _amend(store, prompts, mid, {"layer": "T", "title": "judges S-01", "derives_from": ["S-01"]})
+    old_a = store.load_graph("m").get(parse("A-01")).body
+    (a2,) = _amend(store, prompts, mid, {"layer": "A", "title": "index", "derives_from": ["B-01"],
+                                         "supersedes": "A-01", "body": old_a + " Now sharded."})
+    (row,) = ctx(store, prompts, "?ids=S-01&detail=header&relations=")["target"]
+    (hop,) = row["upstream_changed"]
+    assert hop["old_id"] == "A-01" and hop["new_id"] == a2
+    assert hop["hunks"] == [{"old": "", "new": "Now sharded."}]
+    # T-01 hangs from S-01, which is live: T-01 is outdated, not stranded.
+    deep = ctx(store, prompts, f"?ids={t1}&detail=header&relations=")["target"][0]
+    assert "upstream_changed" not in deep
+    assert deep["outdated"] == "root S-01, via S-01"
 
 
 # -- MS-14: optional relations and marks ---------------------------------------

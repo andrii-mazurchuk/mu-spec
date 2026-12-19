@@ -144,6 +144,22 @@ def plan(manifest: Manifest, graph: Graph, diff: SpecDiff) -> dict:
     }
 
 
+def word_hunks(old: str, new: str) -> list[dict] | None:
+    """MS-39 (C-Q3, D1): what changed between two bodies, as word-level
+    `{old, new}` hunks -- or None when the changed old text passes half the
+    old body, and the caller should send the old body instead."""
+    import difflib
+    import re
+
+    a, b = re.findall(r"\S+", old or ""), re.findall(r"\S+", new or "")
+    hunks = [{"old": " ".join(a[i1:i2]), "new": " ".join(b[j1:j2])}
+             for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes()
+             if tag != "equal"]
+    if sum(len(h["old"]) for h in hunks) > len(old or "") / 2:
+        return None
+    return hunks
+
+
 def audit(touched: list[str], editable: list[str]) -> dict:
     """Compare what was actually changed against what was declared.
 
