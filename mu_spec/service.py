@@ -66,7 +66,7 @@ from mu_spec.identifiers import (
     sort_key,
 )
 from mu_spec.inbox import ACCEPTED, PENDING, TYPES, Inbox, InboxError
-from mu_spec.issues import LIVE as LIVE_ISSUE, OPEN, RESOLVED, IssueError, IssueLog
+from mu_spec.issues import LIVE as LIVE_ISSUE, DEFERRED, OPEN, RESOLVED, IssueError, IssueLog
 from mu_spec import lifecycle as lc
 from mu_spec.lifecycle import Lifecycle
 from mu_spec.metrics import change_locality, corrections_by_layer, structural
@@ -2125,7 +2125,8 @@ def list_issues(issues: IssueLog, project: str, query: dict) -> dict:
         status=query.get("status"),
         target_slice=query.get("slice"),
     )
-    return {"project": project, "issues": [i.to_json() for i in rows]}
+    return {"project": project, "issues": [i.to_json() for i in rows],
+            "deferred": len(issues.list(project=project, status=DEFERRED))}
 
 
 def close_issue(
@@ -2190,6 +2191,8 @@ def get_reconciliation(store: ProjectStore, issues: IssueLog, project: str) -> d
             {"issue": e.issue, "reason": e.reason, "detail": e.detail}
             for e in escalations
         ],
+        # Parked, not routed -- and never invisible (D18).
+        "deferred": len(issues.list(project=project, status=DEFERRED)),
         "next": (
             "run one repair session per batch, in the order given"
             if batches

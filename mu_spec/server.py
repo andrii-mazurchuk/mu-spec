@@ -482,7 +482,9 @@ def _tools() -> list[dict[str, Any]]:
         tool(
             "list_issues",
             "The issue queue for a project. Filter by status "
-            "(open/resolved/escalated/rejected) or by the slice an issue targets.",
+            "(open/resolved/escalated/rejected/deferred) or by the slice an "
+            "issue targets. `deferred` in the reply counts parked issues "
+            "whatever the filter.",
             "GET",
             "/projects/{project}/issues",
             {"project": s, "status": enum(ISSUE_STATUSES), "slice": s},
@@ -492,14 +494,16 @@ def _tools() -> list[dict[str, Any]]:
             "close_issue",
             "Move an issue on: resolved (with what it produced), rejected "
             "(ruled not a fault, or out of scope -- `note` is the reason and "
-            "is required), or escalated (it needs a human). An open issue "
-            "may go to any of the three; an escalated one only to resolved "
-            "or rejected; resolved and rejected are final. `note` is what "
+            "is required), escalated (it needs a human), or deferred "
+            "(parked out of the repair queue, still counted). An open issue "
+            "may go to any of the four; an escalated one only to resolved "
+            "or rejected; a deferred one to resolved, rejected, or open "
+            "(the reopen); resolved and rejected are final. `note` is what "
             "the person reading an escalation has to go on.",
             "POST",
             "/projects/{project}/issues/{iid}/close",
             {"project": s, "iid": s,
-             "status": enum(("resolved", "rejected", "escalated")),
+             "status": enum(("resolved", "rejected", "escalated", "deferred", "open")),
              "note": s, "produced": strings},
             ("project", "iid"),
         ),

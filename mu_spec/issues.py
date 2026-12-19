@@ -50,13 +50,17 @@ ESCALATED = "escalated"
 # Ruled not a fault, or out of scope. Terminal, and it always says why: an
 # issue dismissed without a reason is indistinguishable from one lost.
 REJECTED = "rejected"
-STATUSES = (OPEN, RESOLVED, ESCALATED, REJECTED)
+# Parked out of the repair queue, never out of sight: counted wherever the
+# queue is read (D18). Reopened by close_issue(status=open).
+DEFERRED = "deferred"
+STATUSES = (OPEN, RESOLVED, ESCALATED, REJECTED, DEFERRED)
 
 # Escalated is a middle state -- it hands the issue to a human, whose ruling
 # still has to land somewhere. Resolved and rejected are where it ends.
 TRANSITIONS = {
-    OPEN: (RESOLVED, REJECTED, ESCALATED),
+    OPEN: (RESOLVED, REJECTED, ESCALATED, DEFERRED),
     ESCALATED: (RESOLVED, REJECTED),
+    DEFERRED: (OPEN, RESOLVED, REJECTED),
 }
 # Who may be cited by an amendment: anything not yet ended.
 LIVE = tuple(TRANSITIONS)
