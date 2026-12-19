@@ -976,11 +976,17 @@ def _submit_amendment(
         message = _require_message(inbox, body)
     cite_id = issue.id if issue else message.id
     request_type = "issue" if issue else message.type
-    closes = body.get("closes_issue") is True
+    raw_closes = body.get("closes_issue")
+    closes = raw_closes is True
     if closes and not issue:
         raise ServiceError(
             "'closes_issue' closes the issue this amendment cites; it cites "
             f"{cite_id}, which is not an issue")
+    # MS-36 (D12): or a list -- each the cited issue, or an open issue whose
+    # target this amendment supersedes. Checked before anything is written.
+    listed = [str(x) for x in raw_closes] if isinstance(raw_closes, list) else None
+    if raw_closes not in (None, False, True) and listed is None:
+        raise ServiceError("'closes_issue' is true or a list of issue ids")
     items = body.get("entries")
     if not isinstance(items, list) or not items:
         raise ServiceError("'entries' must be a non-empty list")
@@ -1334,6 +1340,25 @@ def _submit_amendment(
     consumer_tests = tests_of_dependents(
         prospective, [*successors, *(e.id for e in successors.values())])
 
+    to_close = [cite_id] if closes else []
+    if listed:
+        supersedes = {str(e.supersedes) for e in staged if e.supersedes is not None}
+        for iid in listed:
+            if issue is not None and iid == cite_id:
+                to_close.append(iid)
+                continue
+            found = issues.get(iid) if issues is not None else None
+            if found is None or found.project != project:
+                raise ServiceError(f"closes_issue: {iid} is not an issue of project {project}")
+            if found.status not in LIVE_ISSUE:
+                raise ServiceError(f"closes_issue: {iid} is already {found.status}")
+            if found.target not in supersedes:
+                raise ServiceError(
+                    f"closes_issue: {iid} targets {found.target}, which this amendment "
+                    f"does not supersede (it supersedes {sorted(supersedes) or 'nothing'}) -- "
+                    "close it where its target is fixed")
+            to_close.append(iid)
+
     for entry in staged:
         store.allocate(project, entry.id.layer)
     repointed = store.append(project, staged, slice_name=slice_name)
@@ -1342,10 +1367,12 @@ def _submit_amendment(
     # Sent on the last amendment of a fix, never implied by the first: a fix
     # propagates down in further amendments citing the same issue, and a
     # closed issue can no longer be cited (11-15).
-    if closes and not isinstance(issues, _ReadOnly):
-        close_issue(issues, cite_id,
-                    {"status": RESOLVED, "note": f"closed by the amendment that created {', '.join(created)}"},
-                    now_fn, str(body.get("actor") or "amendment"), events)
+    if to_close and not isinstance(issues, _ReadOnly):
+        for iid in to_close:
+            close_issue(issues, iid,
+                        {"status": RESOLVED, "produced": created,
+                         "note": f"closed by the amendment that created {', '.join(created)}"},
+                        now_fn, str(body.get("actor") or "amendment"), events)
 
     after = store.load_graph(project)
     after_manifest = store.load_manifest(project)
@@ -1419,7 +1446,8 @@ def _submit_amendment(
         "restate_or_keep": restate_or_keep,
         "dependents_stranded": dependents_stranded,
         # The issue `closes_issue` closed (a dry run names what it would close).
-        "closed_issue": cite_id if closes else None,
+        "closed_issue": cite_id if cite_id in to_close and issue is not None else None,
+        "closed_issues": to_close,
         # Tests of the entries depending on what this retires, at any
         # distance: their fixtures may assert what the change removed.
         "tests_of_dependents": consumer_tests,

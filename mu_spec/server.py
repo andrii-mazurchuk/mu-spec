@@ -297,7 +297,10 @@ def _tools() -> list[dict[str, Any]]:
             "true for that as `gates`. A dry run answers the same way. "
             "When the amendment cites an issue and is the LAST of its fix, "
             "send 'closes_issue': true to close that issue resolved with what "
-            "it produced (`closed_issue` in the reply). Leave it off until "
+            "it produced (`closed_issue` in the reply), or a list of issue "
+            "ids -- the cited one and/or open issues on entries this "
+            "amendment supersedes; any other id refuses the whole amendment "
+            "(`closed_issues` in the reply). Leave it off until "
             "then: a fix propagates downward citing the same issue, and a "
             "closed issue can no longer be cited. close_issue remains for "
             "already-answered and rejected. "
@@ -383,7 +386,7 @@ def _tools() -> list[dict[str, Any]]:
                 "draft": s,
                 "idempotency_key": s,
                 "full": {"type": "boolean"},
-                "closes_issue": {"type": "boolean"},
+                "closes_issue": {"type": ["boolean", "array"], "items": s},
             },
             # in_response_to and entries are required unless `draft` is sent.
             ("project",),
