@@ -135,7 +135,7 @@ def git_sha(checkout: Path = _CHECKOUT) -> str | None:
     except (OSError, UnicodeDecodeError):
         pass
     return None
-PROMPT_TIERS = ("default", "reference", "wayfinding", "insights")
+PROMPT_TIERS = ("default", "reference", "wayfinding", "insights", "analytics")
 
 JSON = "application/json"
 TEXT = "text/plain; charset=utf-8"
