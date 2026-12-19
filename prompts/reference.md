@@ -90,6 +90,40 @@ this batch is never a legal parent.
 proposal, or from `split_slice`. Naming a new one here is refused. Slices
 split and never merge, so one created by a typo is permanent.
 
+### Changing what exists
+
+- **Preview, then commit the preview.** `submit_amendment` with `dry_run: true`
+  answers exactly as the commit would and writes nothing; an admitted preview
+  returns a `draft` -- commit it with `{"draft": ...}` instead of resending.
+- **A few words is a patch.** `{"supersedes": "S-12", "edits": [{"old", "new"}]}`
+  -- each `old` occurring exactly once; layer, title and edges are inherited.
+- **Stranded is not broken.** Retiring an entry strands what pointed at it
+  (unless the body is identical, or an S/T interface is non-empty and
+  identical). If a stranded entry still holds word for word, `reaffirm` writes
+  it again onto the live heads; otherwise restate it. Never raise an issue for
+  a stranded dependent: `check_gates kinds=stranded` already lists it.
+- **Close on the last amendment of a fix**: `closes_issue: true` (or a list).
+- **`idempotency_key`** on every write you might retry.
+
+### Issues
+
+`raise_issue` files a problem against the entry it is about and you proceed on
+your stated assumption. Raising one while repairing another? Send
+`raised_while: iss-N` and the round is computed. A **semantic** issue replies
+with `holds`: the shipped work its target's cone touches (`get_holds` reads the
+same any time). `list_issues` shows each issue's `target_live` / `successor`;
+an issue whose target was superseded moves with `retarget_issue`, and
+`close_issue` resolves, rejects (with a reason), escalates, defers, or reopens
+a deferred one.
+
+### Modules and audits
+
+`declare_module` records which file implements which spec (or test) entries
+-- one, or many at once with `modules: [...]`, atomically; `closes_issue` there
+resolves issues whose target the call declares. `list_modules` reads them back.
+`record_audit` writes down that an audit ran, a pass as much as a flag.
+`list_docs` / `get_doc` serve this unit's own documents.
+
 ---
 
 ## What will be refused, and why
@@ -273,10 +307,19 @@ Read `GET /projects/{project}/slice-context?slice=…` before writing: its
 
 ## Reading
 
-**Load the spine first.** `GET /projects/{project}/spine` returns
-identifier, one-line title and both edge lists, with no bodies. Filter
-it with `?layer=B`. Then fetch only the bodies you actually need with
-`GET /projects/{project}/entries/{id}`.
+**Start with `get_context`** (`GET /projects/{project}/context`). For one
+entry, or a slice-layer, it returns the author's read: the parents in full,
+dependencies at their interface, importers with what they use, tests and
+children as headers; siblings and ancestors only when asked. It never
+refuses -- a reply over budget steps down (bodies to interfaces to headers)
+and says `reduced`; narrow the selection and read again. `get_entry`
+(`GET /projects/{project}/entries/{id}`) reads one entry by id; `view=interface`
+or `view=header` for less, and a retired id answers with its live head.
+`check_gates` (`GET /projects/{project}/gates`) with `summary=true` or
+`kinds=` keeps the report small; every finding names its `remedy`.
+
+The spine (`GET /projects/{project}/spine`: ids, titles, edges, no bodies) is
+still there for a whole-graph view, at about fifty tokens an entry.
 
 Retrieval is graph traversal. There is no similarity search and you should
 not want one: `blast radius`, `ancestors` and `dependents` are exact answers,

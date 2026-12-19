@@ -34,9 +34,28 @@ carried down from there.
 
 Ask mu-spec for: what an entry says, what derives from it, what it derives
 from, which entries a change touches, what order the slices may be worked in,
-and whether the graph currently holds together. Load the spine first —
-identifier, one-line title, all three edge lists, no bodies — then fetch the
-bodies you actually need by identifier.
+and whether the graph currently holds together. **Read with `get_context`
+first**: it returns an entry (or a slice-layer) with exactly what an author
+needs around it — parents in full, dependencies at their interface, importers
+and children as headers — and never refuses: a reply that would be too big
+steps down and says `reduced`. `get_entry` reads one entry by id (`view=` for
+less), `check_gates` says what is broken or left to do (`summary=true`,
+`kinds=` to stay small).
+
+## Writing and changing it (agents operating the graph)
+
+`submit_amendment` writes entries of one layer, citing the request or the
+issue they answer. Preview with `dry_run: true` and commit that preview by its
+`draft`; change a few words with a patch (`edits`) instead of resending a
+body. A retired parent strands what depended on it: carry each stranded entry
+over with `reaffirm` when it still holds word for word, or restate it.
+Something wrong with an entry is `raise_issue` against it (a semantic one
+replies with what it holds — `get_holds`); `list_issues`, `close_issue` and
+`retarget_issue` work the queue. A module run declares files with
+`declare_module` (many at once, `closes_issue` for what they answer) and reads
+them back with `list_modules`; auditors leave `record_audit`. Every write takes
+an `idempotency_key`: a timed-out write may still have landed. This unit's own
+documents are `list_docs` / `get_doc`.
 
 Two health questions, reported separately. **Sound** means every edge lands
 where it should: nothing derives from something missing, retired or out of
