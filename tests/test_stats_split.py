@@ -15,27 +15,33 @@ from mu_spec.server import handle
 MOVED = {"projects_sound", "projects_complete", "max_wave_depth", "chain_projects"}
 
 
-def test_stats_keeps_the_counts_and_drops_the_structure(store, prompts):
+def test_stats_keeps_the_rows_and_drops_the_structure(store, prompts):
     seed(store, prompts)
     _, out = call(store, prompts, "GET", "/stats")
     metrics = out["metrics"]
     assert not MOVED & set(metrics)
-    assert metrics["projects"] == 1 and metrics["entries"] == 4
-    for key in ("unimplemented_spec", "open_issues", "semantic_issues",
-                "change_locality_mean", "corrections_by_layer", "git_sha"):
+    assert list(metrics["projects"]) == ["m"]  # MS-70: one row per project
+    for key in ("state_bytes", "open_issues", "git_sha", "store_root"):
         assert key in metrics
 
 
-def test_stats_runs_no_gate_and_no_schedule(store, prompts, monkeypatch):
+def test_stats_runs_no_gate_and_no_schedule_inline(store, prompts, monkeypatch):
+    """The 11-10 fix holds: a cold /stats hands the gate run to `warm` (a
+    background thread in the server) and says `checking` meanwhile."""
     seed(store, prompts)
+    service._BY_GRAPH.clear()  # cold: the seed's amendments warmed it
 
     def boom(*_a, **_k):
-        raise AssertionError("/stats must not run this")
+        raise AssertionError("/stats must not run this inline")
 
     monkeypatch.setattr(service, "_gate_report", boom)
     monkeypatch.setattr(service, "schedule", boom)
-    status, _ = call(store, prompts, "GET", "/stats")
-    assert status == 200
+    queued = []
+    status, _, raw = handle("GET", "/stats", store, prompts, None, now_fn=lambda: 1.0,
+                            warm=queued.append)
+    assert status == 200 and len(queued) == 1
+    row = __import__("json").loads(raw)["metrics"]["projects"]["m"]
+    assert row["sound"] is None and row["state"] in ("checking", "drafting")
 
 
 def test_stats_reads_the_inbox_once_however_many_projects(store, prompts):
@@ -51,7 +57,7 @@ def test_stats_reads_the_inbox_once_however_many_projects(store, prompts):
 
     handle("GET", "/stats", store, prompts, None, now_fn=lambda: 1.0,
            inbox=Counting(store.inbox_path()))
-    assert len(reads) == 1
+    assert len(reads) <= 1  # MS-70: the rows need no inbox at all
 
 
 def test_a_layer_review_reads_the_inbox_once(store, prompts):

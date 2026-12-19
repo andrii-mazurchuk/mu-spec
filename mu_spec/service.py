@@ -4194,8 +4194,16 @@ def audit_diff(store: ProjectStore, project: str, body: dict) -> dict:
     return {"project": project, **audit(touched, editable)}
 
 
+def _cached_sound(graph: Graph, manifest: Manifest) -> "bool | None":
+    with _PER_GRAPH_LOCK:
+        found = _BY_GRAPH.get(graph, {}).get(("gates", manifest.to_json()))
+    return None if found is None else bool(found["sound"])
+
+
 def unit_metrics(
-    store: ProjectStore, inbox: Inbox, issues: IssueLog
+    store: ProjectStore, inbox: Inbox, issues: IssueLog,
+    now_fn: Callable[[], float] = time.time,
+    warm: Callable | None = None,
 ) -> dict[str, Any]:
     """The `/stats` payload: already-processed numbers, no text, no per-item
     detail.
@@ -4209,51 +4217,60 @@ def unit_metrics(
     Counts only, because the node polls this and its proxy gives up at 5s:
     the gate run and the wave schedule live at `unit_structure` (11-10).
     """
-    projects = store.list_projects()
-    inbox = inbox.snapshot()
-    by_layer: dict[str, int] = {}
-    slices = unimplemented = modules = 0
-    locality: list[float] = []
-    corrections: dict[str, int] = {}
-
-    for project in projects:
+    all_issues = issues.list()
+    now = now_fn()
+    rows: dict[str, dict] = {}
+    for project in store.list_projects():
         manifest = store.load_manifest(project)
         graph = store.load_graph(project)
-        for entry in graph.entries():
-            by_layer[entry.id.layer_name] = by_layer.get(entry.id.layer_name, 0) + 1
-        slices += len(manifest.slices)
-        modules += len(manifest.modules)
+        opens = [i for i in all_issues if i.project == project and i.status == OPEN]
+        files = store.file_stats(project)
+        # The per-graph gate cache, never a gate run on the polled path: a
+        # cold miss starts one (`warm`; inline when none is given) and this
+        # poll says `checking` (cold gates were 0.84 s of 1.4 s on 9 projects).
+        sound = _cached_sound(graph, manifest)
+        if sound is None:
+            (warm or (lambda fn: fn()))(lambda g=graph, m=manifest: _gate_report(g, m))
+            sound = _cached_sound(graph, manifest)
+        live = [e for e in graph.entries()]
         implemented = {i for ids in manifest.modules.values() for i in ids}
-        unimplemented += sum(
-            1
-            for e in graph.entries()
-            if e.id.layer == SPEC and e.id not in implemented
-        )
-
-        mean = change_locality(manifest, inbox, project)["mean"]
-        if mean is not None:
-            locality.append(mean)
-        for layer, count in corrections_by_layer(graph, inbox, project)[
-            "by_layer"
-        ].items():
-            corrections[layer] = corrections.get(layer, 0) + count
-
-    all_issues = issues.list()
+        unmodded = any(e.id.layer == SPEC and e.id not in implemented for e in live)
+        # Shipping, from the emission record alone -- never GitHub (MS-70).
+        try:
+            standing, _ = emitting.standing(store.emissions_path(project), manifest.repo or "")
+            history = [e for e in emitting.read_emissions(store.emissions_path(project))
+                       if e.repo == manifest.repo]
+        except emitting.EmissionError:
+            standing, history = {}, []
+        open_units = sum(1 for r in standing.values() if not r.get("settled"))
+        last_ship = max((e.at for e in history), default=None)
+        changed = last_ship is None or (files["graph_write"] or 0) > last_ship
+        if opens or sound is False or unmodded:
+            state = "drafting"
+        elif sound is None:
+            state = "checking"
+        elif not standing or changed:
+            state = "ready"
+        elif open_units:
+            state = "implementing"
+        else:
+            state = "implemented"
+        rows[project] = {
+            "state": state,
+            "open_issues": len(opens),
+            "oldest_open_age": (now - min(i.at for i in opens)) if opens else None,
+            # From the emission record until the GitHub cache (MS-71) lands.
+            "open_work_units": open_units,
+            "checked_at": None,
+            "last_write": files["last_write"],
+            "sound": sound,
+            "bytes": files["bytes"],
+            "live_chars": sum(len(e.body) for e in live),
+        }
     return {
-        "projects": len(projects),
-        "entries": sum(by_layer.values()),
-        "entries_by_layer": dict(sorted(by_layer.items())),
-        "slices": slices,
-        "modules": modules,
-        "unimplemented_spec": unimplemented,
+        "state_bytes": store.state_bytes(),
+        "projects": rows,
         "open_issues": sum(1 for i in all_issues if i.status == OPEN),
-        "semantic_issues": sum(1 for i in all_issues if i.kind == "semantic"),
-        # The primary score, precomputed. One is perfect.
-        "change_locality_mean": (
-            round(sum(locality) / len(locality), 2) if locality else None
-        ),
-        # DESIGN.md §9's debug signal for the pipeline itself.
-        "corrections_by_layer": dict(sorted(corrections.items())),
     }
 
 

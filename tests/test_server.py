@@ -164,19 +164,10 @@ def test_stats_envelope_is_the_standard_shape(store, prompts):
     assert payload["unit"] == UNIT_NAME
     assert payload["computed_at"] == 1234.5
     metrics = payload["metrics"]
-    assert metrics["projects"] == 1
-    assert metrics["entries"] == 4
-    assert metrics["entries_by_layer"] == {
-        "architecture": 1,
-        "behaviour": 1,
-        "intent": 1,
-        "spec": 1,
-    }
-    # Already-processed, per the standard: an analytical unit reads these
-    # without knowing anything about how this unit works.
-    assert metrics["change_locality_mean"] == 1.0
-    assert metrics["corrections_by_layer"] == {}
-    assert "unimplemented_spec" in metrics
+    # MS-70: one already-processed row per project (state, counts, sizes);
+    # the old aggregates were dropped (item 11, Andrey 12-19).
+    assert list(metrics["projects"]) == ["m"]
+    assert metrics["projects"]["m"]["state"] in ("drafting", "ready", "checking")
     # No text and no per-item detail -- that is what logs are for.
     assert not any(isinstance(v, list) for v in metrics.values())
 

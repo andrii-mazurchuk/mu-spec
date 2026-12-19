@@ -957,6 +957,28 @@ class ProjectStore:
         only reason anything outside this module needs the path."""
         return self._root
 
+    # Delivery and bookkeeping files: writing one does not change the graph.
+    _NOT_GRAPH = (UNITS_FILE, EMISSIONS_FILE, JOURNAL_FILE, IDEMPOTENCY_FILE,
+                  PROPOSAL_FILE, PENDING_FILE)
+
+    def file_stats(self, project: str) -> dict:
+        """MS-70: a project's bytes on disk, its last write, and the last
+        write to its graph (entries and manifest) -- stat only, no reads."""
+        out = {"bytes": 0, "last_write": None, "graph_write": None}
+        for path in self._project_dir(project).rglob("*"):
+            if not path.is_file():
+                continue
+            st = path.stat()
+            out["bytes"] += st.st_size
+            out["last_write"] = max(out["last_write"] or 0, st.st_mtime)
+            if path.name not in self._NOT_GRAPH:
+                out["graph_write"] = max(out["graph_write"] or 0, st.st_mtime)
+        return out
+
+    def state_bytes(self) -> int:
+        """Every byte under the store root (MS-70)."""
+        return sum(p.stat().st_size for p in self._root.rglob("*") if p.is_file())
+
     def proposal_path(self, project: str) -> Path:
         return self._project_dir(project) / PROPOSAL_FILE
 
