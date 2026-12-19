@@ -308,10 +308,10 @@ def test_open_issues_relation(store, prompts):
 
 def test_serves_and_comments_match_review_layer(store, prompts):
     """D21: review_layer's read is parents at title (serves) plus comments."""
-    from test_server import post
+    from test_server import legacy
 
     seed(store, prompts)
-    post(store, prompts, "comment", "why an index?", targets=["A-01"])
+    legacy(store, prompts, "comment", "why an index?", targets=["A-01"])
     out = ctx(store, prompts, "?ids=A-01&relations=parents,comments&detail=header,parents:title")
     _, review = call(store, prompts, "GET", "/projects/m/review?layer=A")
     (row,) = review["entries"]

@@ -54,10 +54,12 @@ deep the change it authorises may reach:
 |---|---|
 | `initiate` | intent, and creates the project |
 | `feature` | intent |
-| `correction` | intent or behaviour |
-| `verification` | test |
-| `comment` | nothing |
-| `question` | nothing |
+
+`correction`, `verification`, `comment` and `question` are retired for new
+posts: stored ones still load, filter and are cited, but a new one is
+refused. Their asks are issues against the entry they are about, and an
+issue's fix originates at its target's layer -- except that an issue on a
+spec entry may be answered at test, by scenarios deriving from that entry.
 
 Then `POST /projects/{project}/amendments`, citing the request:
 
@@ -137,9 +139,9 @@ A **scenario** is one test entry: one way a contract can be caught failing.
 It derives from exactly one spec entry and from nothing else, carries a
 free-text `purpose`, and says in its body what must be observed.
 
-Ask for them with a `verification` request. One request covers a whole
-drawdown — batch as many scenarios as you like into each amendment, and keep
-citing the same request.
+Ask for them with an `additive` issue against the spec entry they judge. One
+issue covers a whole drawdown for that entry — batch as many scenarios as you
+like into each amendment, and keep citing the same issue.
 
 ### One scenario, one failure
 
@@ -312,10 +314,11 @@ Identifiers are pure ASCII: a layer letter, a hyphen, a number — `S-31`. A uni
 
   Correcting a **tested** spec entry strands every scenario judging it,
   the moment the supersession lands. That is the blast radius working, not
-  a defect. Re-pointing those scenarios is a separate `verification`
-  request -- an amendment writes one layer, so the session that supersedes
-  the contract cannot also rewrite the tests. Expect two requests for one
-  correction, and expect the graph to stay unsound in between.
+  a defect. Re-pointing those scenarios is a separate amendment, citing an
+  issue against the new spec entry -- an amendment writes one layer, so the
+  session that supersedes the contract cannot also rewrite the tests. Expect
+  two amendments for one correction, and expect the graph to stay unsound
+  in between.
 
 - **Complete** -- knowledge has reached spec on every branch. Incomplete
   **never blocks**. It is the to-do list, and `unserved` findings are that

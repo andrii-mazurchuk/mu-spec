@@ -339,6 +339,25 @@ def post_to_inbox(
     events: Lifecycle | None = None,
 ) -> dict:
     """Record what someone wants. Nothing in the graph changes here."""
+    spec = TYPES.get(body.get("type"))
+    if spec is not None and not spec.accepts_new:
+        raise ServiceError(
+            f"{spec.name!r} requests are no longer posted: file it against "
+            "the entry it is about with raise_issue(project, target=<entry>, "
+            "kind, claim). Nothing to target? type=feature"
+        )
+    return record_request(inbox, body, now_fn, events)
+
+
+def record_request(
+    inbox: Inbox,
+    body: dict,
+    now_fn: Callable[[], float],
+    events: Lifecycle | None = None,
+) -> dict:
+    """Store a request of any of the six types, below the door's type check.
+    Not routed: the door is post_to_inbox. Tests use it to stand in for the
+    retired types that stored corpora still hold."""
     message = inbox.post(body, now_fn)
     spec = TYPES[message.type]
     if events is not None:
@@ -1281,7 +1300,11 @@ def _submit_amendment(
                 "'escalated' and a note saying which layer is wrong) instead "
                 "of repairing upward from here"
             )
-        if is_origination and layer.layer != target.layer:
+        # A scenario asked of a spec entry (the retired `verification`
+        # request, MS-50) starts at T: it adds no claim above it.
+        scenario = target.layer == SPEC and all(
+            e.id.layer == TEST and target in e.derives_from for e in staged)
+        if is_origination and layer.layer != target.layer and not scenario:
             raise ServiceError(
                 f"{issue.id} is against {target}, so its fix originates at "
                 f"{target.layer_name}; this amendment starts at "

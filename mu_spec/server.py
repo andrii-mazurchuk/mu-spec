@@ -164,10 +164,12 @@ def _tools() -> list[dict[str, Any]]:
     return [
         tool(
             "post_request",
-            "The only way to ask this unit for a change. `type` is one of: "
+            "Ask this unit for something new. `type` is one of: "
             + "; ".join(f"{t.name} ({t.description.split('.')[0].lower()})"
-                        for t in TYPES.values())
-            + ". You never name a layer "
+                        for t in TYPES.values() if t.accepts_new)
+            + ". Something wrong with, or a question about, an existing "
+            "entry is not a request: raise_issue against that entry. "
+            "You never name a layer "
             "or write an entry -- the type decides how deep the change may "
             "reach, and an agent decides what actually changes. `targets` is "
             "optional and usually omitted: you are not expected to know how "
@@ -177,7 +179,7 @@ def _tools() -> list[dict[str, Any]]:
             "POST",
             "/inbox",
             {
-                "type": enum(request_types),
+                "type": enum(t for t in request_types if TYPES[t].accepts_new),
                 "project": s,
                 "title": s,
                 "body": s,

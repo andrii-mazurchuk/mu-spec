@@ -57,6 +57,22 @@ def post(store, prompts, kind, title, project="m", **kw):
     )
 
 
+def legacy(store, prompts, kind, title, project="m", **kw):
+    """A request of a type the door no longer takes for new posts (MS-50):
+    correction, verification, comment, question. Stored corpora hold them,
+    so they must still load, filter, be resolved and be cited -- this writes
+    one the way the door used to, below the refusal."""
+    from mu_spec.inbox import Inbox
+    from mu_spec.lifecycle import Lifecycle
+
+    return 201, service.record_request(
+        Inbox(store.inbox_path()),
+        {"type": kind, "title": title, "project": project, **kw},
+        lambda: 1234.5,
+        Lifecycle(store.events_path()),
+    )
+
+
 def seed(store, prompts):
     """A project with one intent entry, one behaviour serving it, one
     architecture, and one spec -- a complete vertical column, built the way
@@ -327,7 +343,7 @@ def test_a_target_is_accepted_as_a_hint_when_the_asker_does_know(store, prompts)
         "POST",
         "/inbox",
         {
-            "type": "comment",
+            "type": "feature",
             "project": "m",
             "title": "why an index?",
             "targets": ["A-01"],
@@ -461,7 +477,7 @@ def test_a_feature_may_not_originate_at_behaviour(store, prompts):
 
 def test_a_correction_may_originate_at_behaviour(store, prompts):
     seed(store, prompts)
-    _, msg = post(store, prompts, "correction", "ranking is wrong")
+    _, msg = legacy(store, prompts, "correction", "ranking is wrong")
     status, payload = call(
         store,
         prompts,
@@ -488,7 +504,7 @@ def test_a_correction_may_not_originate_at_spec(store, prompts):
     """The hole this closes: patching the spec while intent, behaviour and
     architecture still say the old thing is how the artifacts start lying."""
     seed(store, prompts)
-    _, msg = post(store, prompts, "correction", "just change the module name")
+    _, msg = legacy(store, prompts, "correction", "just change the module name")
     status, payload = call(
         store,
         prompts,
@@ -513,7 +529,7 @@ def test_a_correction_may_not_originate_at_spec(store, prompts):
 
 def test_a_comment_may_never_create_entries(store, prompts):
     seed(store, prompts)
-    _, msg = post(store, prompts, "comment", "an observation", targets=["A-01"])
+    _, msg = legacy(store, prompts, "comment", "an observation", targets=["A-01"])
     status, payload = call(
         store,
         prompts,
@@ -718,7 +734,7 @@ def test_deriving_from_an_already_retired_parent_is_refused(store, prompts):
     and it puts a reference into the graph that was stale the moment it was
     written. Both report `stranded`; only the first is admitted."""
     seed(store, prompts)
-    _, msg = post(store, prompts, "correction", "ranking is wrong")
+    _, msg = legacy(store, prompts, "correction", "ranking is wrong")
     status, first = call(
         store, prompts, "POST", "/projects/m/amendments",
         {
@@ -762,7 +778,7 @@ def test_slice_context_is_refused_when_the_graph_is_unsound(store, prompts):
     reference, so no code may be produced from the spec beneath it until it
     is re-derived."""
     seed(store, prompts)
-    _, msg = post(store, prompts, "correction", "ranking is wrong")
+    _, msg = legacy(store, prompts, "correction", "ranking is wrong")
     call(
         store,
         prompts,
@@ -850,7 +866,7 @@ def test_review_shows_entries_with_their_justification_and_what_serves_them(
 
 def test_review_attaches_comments_to_the_entry_they_target(store, prompts):
     seed(store, prompts)
-    post(store, prompts, "comment", "why an index?", targets=["A-01"])
+    legacy(store, prompts, "comment", "why an index?", targets=["A-01"])
     _, payload = call(store, prompts, "GET", "/projects/m/review?layer=A")
     assert payload["entries"][0]["comments"][0]["title"] == "why an index?"
 
@@ -1517,7 +1533,7 @@ def test_a_correction_records_the_layer_it_entered_at(store, prompts):
     """DESIGN.md §9's diagnostic. Once the fix has propagated the graph just
     looks correct and the evidence is gone."""
     seed(store, prompts)
-    _, msg = post(store, prompts, "correction", "search ranking is wrong")
+    _, msg = legacy(store, prompts, "correction", "search ranking is wrong")
     call(
         store,
         prompts,
@@ -2436,7 +2452,7 @@ def _unsound(store, prompts, mid):
     The same path the slice-context tests use: this is what "unsound" looks
     like when it happens for real, rather than a hand-built broken file.
     """
-    _, msg = post(store, prompts, "correction", "ranking is wrong")
+    _, msg = legacy(store, prompts, "correction", "ranking is wrong")
     call(
         store,
         prompts,
@@ -2940,7 +2956,7 @@ def test_scenarios_can_be_asked_for_on_their_own(store, prompts):
     there is nothing above it that could then be contradicted.
     """
     _implemented(store, prompts)
-    status, msg = post(store, prompts, "verification", "say how search fails")
+    status, msg = legacy(store, prompts, "verification", "say how search fails")
     assert status == 201
 
     status, payload = _scenario(store, prompts, msg["message_id"])
@@ -2952,10 +2968,41 @@ def test_an_observation_still_creates_nothing(store, prompts):
     """The new type widens what may be asked for, not who may write. A
     comment originates nothing, at T or anywhere else."""
     _implemented(store, prompts)
-    _, msg = post(store, prompts, "comment", "is the empty query handled?")
+    _, msg = legacy(store, prompts, "comment", "is the empty query handled?")
     status, payload = _scenario(store, prompts, msg["message_id"])
     assert status == 400
     assert "never creates entries" in payload["error"]
+
+
+def _issue_on(store, prompts, target):
+    _, iss = call(store, prompts, "POST", "/projects/m/issues",
+                  {"target": target, "kind": "additive", "claim": "say how it fails"})
+    return iss["id"]
+
+
+def test_a_scenario_is_asked_for_by_an_issue_on_the_spec(store, prompts):
+    """MS-50 retired `verification` for new posts; its door is now an
+    additive issue against the S entry (IM-Q1). The fix starts at T, not at
+    the target's layer, for the old type's reason: a scenario adds no claim."""
+    _implemented(store, prompts)
+    status, payload = _scenario(store, prompts, _issue_on(store, prompts, "S-01"))
+    assert status == 200, payload
+    assert payload["created"] == ["T-01"]
+
+
+def test_a_scenario_from_an_issue_must_judge_its_target(store, prompts):
+    _implemented(store, prompts)
+    iid = _issue_on(store, prompts, "S-01")
+    status, payload = _scenario(store, prompts, iid, judges="S-02")
+    assert status == 400
+    assert "S-01" in payload["error"]
+
+
+def test_only_a_spec_issue_may_start_at_test(store, prompts):
+    _implemented(store, prompts)
+    status, payload = _scenario(store, prompts, _issue_on(store, prompts, "A-01"),
+                                judges="S-01")
+    assert status == 400
 
 
 # -- the tool manifest -------------------------------------------------------
@@ -2987,7 +3034,7 @@ def test_every_closed_vocabulary_reaches_the_manifest(store, prompts):
 
     t = _tools(store, prompts)
     expected = {
-        ("post_request", "type"): sorted(TYPES),
+        ("post_request", "type"): sorted(t for t in TYPES if TYPES[t].accepts_new),
         ("list_requests", "type"): sorted(TYPES),
         ("raise_issue", "kind"): sorted(KINDS),
         ("list_issues", "status"): sorted(STATUSES),
@@ -3007,7 +3054,7 @@ def test_the_request_types_are_described_not_just_enumerated(store, prompts):
 
     desc = _tools(store, prompts)["post_request"]["description"]
     for name in TYPES:
-        assert name in desc, name
+        assert (f"{name} (" in desc) == TYPES[name].accepts_new, name
 
 
 def test_a_human_ruling_is_never_offered_as_a_tool(store, prompts):
@@ -3719,3 +3766,34 @@ def test_preserves_interface_without_supersedes_is_refused(store, prompts):
     assert status in (400, 409)
 
 
+# -- MS-50: only initiate/feature for new posts --------------------------------
+
+
+@pytest.mark.parametrize("kind", ["correction", "verification", "comment", "question"])
+def test_retired_type_post_refused_with_remedy(store, prompts, kind):
+    """Four of the six request types became issues (IM-Q1, D29): a complaint
+    about an entry is filed against that entry. The door names the tool to
+    use instead, so a caller holding the old habit is redirected, not stuck."""
+    status, payload = post(store, prompts, kind, "something")
+    assert status == 400
+    assert "raise_issue(project, target=<entry>, kind, claim)" in payload["error"]
+    assert "type=feature" in payload["error"]
+    _, listed = call(store, prompts, "GET", "/inbox")
+    assert listed["messages"] == []
+
+
+def test_list_filter_keeps_six(store, prompts):
+    """Stored corpora hold all six types; reading them must not shrink."""
+    from mu_spec.inbox import TYPES
+
+    for kind in TYPES:
+        if TYPES[kind].accepts_new:
+            assert post(store, prompts, kind, "x")[0] == 201
+        else:
+            legacy(store, prompts, kind, "x")
+    t = _tools(store, prompts)
+    assert sorted(_props(t["list_requests"])["type"]["enum"]) == sorted(TYPES)
+    assert sorted(_props(t["post_request"])["type"]["enum"]) == ["feature", "initiate"]
+    for kind in TYPES:
+        _, listed = call(store, prompts, "GET", f"/inbox?type={kind}")
+        assert [m["type"] for m in listed["messages"]] == [kind], kind

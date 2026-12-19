@@ -211,7 +211,7 @@ def test_close_issue_appends_instead_of_rewriting(store, prompts):
 
 def test_resolve_message_appends_instead_of_rewriting(store, prompts):
     mid = seed(store, prompts)
-    _, msg = call(store, prompts, "POST", "/inbox", {"type": "comment", "title": "hm", "project": "m"})
+    _, msg = call(store, prompts, "POST", "/inbox", {"type": "feature", "title": "hm", "project": "m"})
     status, resolved = call(store, prompts, "POST", f"/inbox/{msg['message_id']}/resolve",
                             {"status": "rejected", "note": "no"}, actor="human")
     assert status == 200

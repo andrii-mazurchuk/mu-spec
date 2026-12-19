@@ -56,6 +56,9 @@ class MessageType:
     originates_at: tuple[str, ...]
     creates_project: bool
     description: str
+    # False: stored messages of this type load, filter and stay citable, but
+    # the door refuses new posts (MS-50) -- the ask became an issue.
+    accepts_new: bool = True
 
 
 TYPES: dict[str, MessageType] = {
@@ -84,6 +87,7 @@ TYPES: dict[str, MessageType] = {
             "and described the wrong thing). It may not originate lower: "
             "patching a decision or a spec while the layers above still say "
             "the old thing is how the artifacts start lying.",
+            accepts_new=False,
         ),
         MessageType(
             "verification",
@@ -95,6 +99,7 @@ TYPES: dict[str, MessageType] = {
             "claim to the derivation chain and says nothing the layers above "
             "could then contradict. It says how an existing contract can be "
             "caught failing.",
+            accepts_new=False,
         ),
         MessageType(
             "comment",
@@ -102,12 +107,14 @@ TYPES: dict[str, MessageType] = {
             False,
             "Attach a question or observation to part of the design. Changes "
             "nothing on its own, and can never silently become a decision.",
+            accepts_new=False,
         ),
         MessageType(
             "question",
             (),
             False,
             "Ask something that needs an answer rather than a change.",
+            accepts_new=False,
         ),
     )
 }
