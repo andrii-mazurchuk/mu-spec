@@ -384,6 +384,39 @@ def test_an_unlinked_mention_is_cosmetic_too():
     assert "unlinked_mention" in {k for k in service.COSMETIC}
 
 
+def test_every_kind_has_remedy():
+    """MS-40 (G-Q2): every finding kind, entry or slice, names its remedy --
+    even with an empty detail; a stranded one names the successor."""
+    from mu_spec import gates as g, slice_gates as sg
+    from mu_spec.gates import remedy
+
+    every = {g.ORPHAN, g.UNSERVED, g.BAD_DEPENDENCY, g.DEPENDENCY_CYCLE, g.UNTESTED,
+             g.STRANDED, g.BAD_IMPORT, g.NO_IMPORTS_LINE, g.MISSING_SECTION, g.IMPORTS_ID,
+             g.TWO_SUCCESSORS, g.UNLINKED_MENTION, g.RETIRED_MENTION, g.UNDEFINED_NAME,
+             g.UNKNOWN_MEMBER, sg.OVERLAPPING_MEMBERSHIP, sg.BAD_MODULE_IMPORT,
+             sg.SPLIT_OWNERSHIP, sg.UNDECLARED_PATH, sg.NO_MODULE, sg.SWEEP_COLLISION,
+             sg.UNDECLARED_TEST_PATH}
+    assert every <= set(g.ALL_KINDS)
+    for kind in g.ALL_KINDS:
+        assert remedy(kind, ""), kind
+    assert "S-02" in remedy("stranded", "S-01 is superseded by S-02")
+    assert remedy("bad_import", "imports X from S-01 but does not depend on it -- add S-01 to depends_on") \
+        == "add S-01 to depends_on"
+
+
+def test_gate_rows_carry_remedy(tmp_path):
+    from mu_spec.service import check_gates
+    from mu_spec.storage import ProjectStore
+    from test_server import seed
+
+    store, prompts = ProjectStore(tmp_path / "projects"), tmp_path / "prompts"
+    prompts.mkdir()
+    seed(store, prompts)
+    report = check_gates(store, "m")
+    rows = report["findings"] + report["cosmetic"] + report["slice_findings"]
+    assert rows and all(r.get("remedy") for r in rows)
+
+
 def test_dependent_on_retired_is_stranded_via_depends_on():
     """MS-31 (C-Q6, G-Q3; item 10 default: old entries keep their label).
     A new entry depending on a retired one is stranded, not malformed; an

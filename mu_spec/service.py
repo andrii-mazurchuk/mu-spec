@@ -47,6 +47,7 @@ from mu_spec.gates import (
     admission_gates,
     change_state,
     live_successor,
+    remedy,
     two_successors,
 )
 from mu_spec.graph import Entry, Graph
@@ -297,7 +298,7 @@ def _compute_gate_report(graph: Graph, manifest: Manifest) -> dict[str, Any]:
         f.kind == STRANDED for f in findings) else {}
 
     def row(f):
-        out = {"kind": f.kind, "id": str(f.id), "detail": f.detail}
+        out = {"kind": f.kind, "id": str(f.id), "detail": f.detail, "remedy": remedy(f.kind, f.detail)}
         if f.kind == STRANDED:
             out["ready"] = stranded.get(str(f.id), {}).get("ready", True)
         return out
@@ -309,10 +310,10 @@ def _compute_gate_report(graph: Graph, manifest: Manifest) -> dict[str, Any]:
         "clean": not findings and not slice_findings,
         "findings": [row(f) for f in findings],
         "cosmetic": [
-            {"kind": f.kind, "id": str(f.id), "detail": f.detail} for f in cosmetic
+            {"kind": f.kind, "id": str(f.id), "detail": f.detail, "remedy": remedy(f.kind, f.detail)} for f in cosmetic
         ],
         "slice_findings": [
-            {"kind": f.kind, "slice": f.slice, "detail": f.detail}
+            {"kind": f.kind, "slice": f.slice, "detail": f.detail, "remedy": remedy(f.kind, f.detail)}
             for f in slice_findings
         ],
     }
@@ -1379,7 +1380,7 @@ def _submit_amendment(
             "admitted": False,
             "reason": "amendment would introduce a broken edge",
             "findings": [
-                {"kind": f.kind, "id": str(f.id), "detail": f.detail}
+                {"kind": f.kind, "id": str(f.id), "detail": f.detail, "remedy": remedy(f.kind, f.detail)}
                 for f in blocking
             ],
             "slice_findings": [],
@@ -1408,7 +1409,7 @@ def _submit_amendment(
             "reason": "amendment would break the slice structure",
             "findings": [],
             "slice_findings": [
-                {"kind": f.kind, "slice": f.slice, "detail": f.detail}
+                {"kind": f.kind, "slice": f.slice, "detail": f.detail, "remedy": remedy(f.kind, f.detail)}
                 for f in new_slice_findings
             ],
         }
@@ -1532,7 +1533,7 @@ def _submit_amendment(
         # must be re-derived; until then the graph is unsound and no work
         # package will be issued.
         "stale_references": [
-            {"id": str(f.id), "detail": f.detail} for f in stale
+            {"id": str(f.id), "detail": f.detail, "remedy": remedy(f.kind, f.detail)} for f in stale
         ],
         "blast_radius": [str(i) for i in radius],
         # MS-35 (C-Q10): the direct dependents this strands, and the cone
@@ -1563,7 +1564,7 @@ def _submit_amendment(
         # the same wave as its own. Only this moment can show it -- the edge
         # itself moves the slice down a wave, so no later report sees it.
         "same_wave_edges": [
-            {"kind": f.kind, "id": str(f.id), "detail": f.detail}
+            {"kind": f.kind, "id": str(f.id), "detail": f.detail, "remedy": remedy(f.kind, f.detail)}
             for f in same_wave_edges(Graph(existing), manifest, after, after_manifest)
         ],
         **_gates_reply(report_before, _gate_report(after, after_manifest),
@@ -2909,7 +2910,7 @@ def split_slice(
             "split": False,
             "reason": "the split would break the slice structure",
             "slice_findings": [
-                {"kind": f.kind, "slice": f.slice, "detail": f.detail}
+                {"kind": f.kind, "slice": f.slice, "detail": f.detail, "remedy": remedy(f.kind, f.detail)}
                 for f in conflicts
             ],
         }
@@ -2940,7 +2941,7 @@ def split_slice(
         # Allowed, and reported: a split can hand one file to two slices
         # (split_ownership), and the fix can only be written after the split.
         "made_unsound": [
-            {"kind": f.kind, "id": str(f.id), "detail": f.detail}
+            {"kind": f.kind, "id": str(f.id), "detail": f.detail, "remedy": remedy(f.kind, f.detail)}
             for f in module_gates(after, graph)
             if (f.kind, str(f.id)) not in edges_before
         ],
