@@ -1033,7 +1033,9 @@ def test_no_slice_context_is_issued_while_a_dependency_is_stale(store, prompts):
     _, wp = call(store, prompts, "GET", "/projects/m/slice-context?slice=payouts")
     assert wp["issued"] is False
     kinds = {f["kind"] for f in wp["gates"]["findings"]}
-    assert "bad_dependency" in kinds
+    # MS-31: a new entry depending on a retired one is stranded (blocking);
+    # an entry from before the rule would still say bad_dependency.
+    assert "stranded" in kinds
 
 
 # -- the removed cross-cutting type (D6, 10-24) -------------------------------

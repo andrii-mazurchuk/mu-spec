@@ -39,6 +39,7 @@ from mu_spec.gates import (
     NAMES_EPOCH,
     ORPHAN,
     SECTIONS_EPOCH,
+    STRAND_EPOCH,
     RETIRED_MENTION,
     UNLINKED_MENTION,
     STRANDED,
@@ -121,8 +122,8 @@ COSMETIC = (RETIRED_MENTION, UNLINKED_MENTION)
 # amendments bumps this, and the rule applies only to entries at or above the
 # epoch that introduced it (CLAUDE.md: every update is backward compatible).
 # 2: epochs exist (MS-01). 3: caps (MS-20). 4: required sections (MS-21).
-# 5: the Imports name rule (MS-22).
-RULES_EPOCH = NAMES_EPOCH
+# 5: the Imports name rule (MS-22). 6: depends_on stranding (MS-31).
+RULES_EPOCH = STRAND_EPOCH
 # review_layer's default page size, under the 100k-character tool results
 # that clients refused (11-15).
 REVIEW_MAX_CHARS = 60_000

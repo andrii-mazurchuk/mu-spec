@@ -382,3 +382,22 @@ def test_an_unlinked_mention_is_cosmetic_too():
     from mu_spec import service
 
     assert "unlinked_mention" in {k for k in service.COSMETIC}
+
+
+def test_dependent_on_retired_is_stranded_via_depends_on():
+    """MS-31 (C-Q6, G-Q3; item 10 default: old entries keep their label).
+    A new entry depending on a retired one is stranded, not malformed; an
+    entry written before the rule keeps `bad_dependency`."""
+    from mu_spec.gates import STRAND_EPOCH, STRANDED, bad_dependencies
+
+    base = [_entry("I-01"), _entry("B-01", "I-01"), _entry("A-01", "B-01"),
+            _entry("S-01", "A-01"), _entry("S-02", "A-01", supersedes=parse("S-01"))]
+    new = _entry("S-03", "A-01", depends_on=(parse("S-01"),), rules=STRAND_EPOCH)
+    old = _entry("S-04", "A-01", depends_on=(parse("S-01"),))
+    found = bad_dependencies(Graph([*base, new, old]))
+    assert _kinds(found) == [("bad_dependency", "S-04"), (STRANDED, "S-03")]
+    detail = next(f.detail for f in found if str(f.id) == "S-03")
+    assert "S-01 is superseded by S-02" in detail and "via depends_on" in detail
+    # Anything else wrong with the edges outranks it, as orphans() does.
+    mixed = _entry("S-05", "A-01", depends_on=(parse("S-01"), parse("S-99")), rules=STRAND_EPOCH)
+    assert _kinds(bad_dependencies(Graph([*base, mixed]))) == [("bad_dependency", "S-05")]
