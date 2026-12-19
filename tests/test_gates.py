@@ -299,50 +299,12 @@ def test_an_entry_depending_on_itself_is_a_bad_dependency():
     assert "itself" in findings[0].detail
 
 
-# -- a spec id named in prose with no edge to it: reported, never blocking --
+# -- retired_mention: opt-in (MS-41, G-Q1/G-Q3) ------------------------------
 
-
-def test_a_spec_id_in_prose_with_no_edge_is_reported():
-    from mu_spec.gates import UNLINKED_MENTION
-
-    graph = Graph([
-        _entry("I-01"), _entry("B-01", "I-01"), _entry("A-01", "B-01"),
-        _entry("S-01", "A-01"), _entry("T-01", "S-01"), _entry("T-02", "S-02"),
-        Entry(id=parse("S-02"), derives_from=(parse("A-01"),),
-              depends_on=(parse("S-01"),),
-              body="Calls `load` (S-01) and `save` (S-03); see A-01."),
-        _entry("S-03", "A-01"), _entry("T-03", "S-03"),
-    ])
-    found = [f for f in admission_gates(graph) if f.kind == UNLINKED_MENTION]
-    assert [(str(f.id), f.detail.split(" ")[1]) for f in found] == [("S-02", "S-03")]
-
-
-def test_edges_supersession_and_provenance_never_count_as_unlinked():
-    from mu_spec.gates import UNLINKED_MENTION
-
-    graph = Graph([
-        _entry("I-01"), _entry("B-01", "I-01"), _entry("A-01", "B-01"),
-        _entry("S-01", "A-01"), _entry("T-01", "S-01"),
-        Entry(id=parse("S-02"), derives_from=(parse("A-01"),), body="old"),
-        Entry(id=parse("S-04"), derives_from=(parse("A-01"),), supersedes=parse("S-02"),
-              depends_on=(parse("S-01"),),
-              body="S-04 uses S-01 and replaces S-02.\n\n"
-                   "*(Supersedes S-02, which depended on S-09. Raised as iss-0003.)*"),
-        _entry("T-04", "S-04"),
-    ])
-    assert not [f for f in admission_gates(graph) if f.kind == UNLINKED_MENTION]
-
-
-def test_an_unlinked_mention_never_blocks():
-    """A report, never a refusal (D3): proxies do not gate."""
-    from mu_spec import service
-    from mu_spec.gates import UNLINKED_MENTION
-
-    assert UNLINKED_MENTION not in service._BLOCKING
 
 def test_a_live_entry_still_citing_a_retired_id_is_reported_with_its_successor():
     from mu_spec import service
-    from mu_spec.gates import RETIRED_MENTION
+    from mu_spec.gates import RETIRED_MENTION, retired_mentions
 
     graph = Graph([
         _entry("I-01"), _entry("B-01", "I-01"), _entry("A-01", "B-01"),
@@ -352,36 +314,49 @@ def test_a_live_entry_still_citing_a_retired_id_is_reported_with_its_successor()
         Entry(id=parse("S-03"), derives_from=(parse("A-01"),), body="Calls S-01's `load`."),
         _entry("T-02", "S-02"), _entry("T-03", "S-03"),
     ])
-    found = [(str(f.id), f.detail) for f in admission_gates(graph) if f.kind == RETIRED_MENTION]
+    found = [(str(f.id), f.detail) for f in retired_mentions(graph) if f.kind == RETIRED_MENTION]
     assert found == [("S-03", "cites retired S-01 (now S-02) in its body")]
     assert RETIRED_MENTION not in service._BLOCKING
+    # Not part of the default report (MS-41): computed only when asked for.
+    assert RETIRED_MENTION not in {f.kind for f in admission_gates(graph)}
 
 
-def test_a_retired_mention_is_cosmetic_and_does_not_cost_complete():
+def _retired_store(tmp_path):
+    from mu_spec.storage import ProjectStore
+    from test_server import call, seed
+
+    store, prompts = ProjectStore(tmp_path / "projects"), tmp_path / "prompts"
+    prompts.mkdir()
+    mid = seed(store, prompts)
+    call(store, prompts, "POST", "/projects/m/amendments", {
+        "in_response_to": mid, "slice": "listings", "entries": [
+            {"layer": "B", "title": "cites B-01", "derives_from": ["I-01"],
+             "body": "Like B-01, but faster."}]})
+    call(store, prompts, "POST", "/projects/m/amendments", {
+        "in_response_to": mid, "slice": "listings", "entries": [
+            {"layer": "B", "title": "b v2", "derives_from": ["I-01"], "supersedes": "B-01",
+             "body": "body for A buyer can search listings"}]})
+    return store
+
+
+def test_retired_mention_only_on_request(tmp_path):
     """Andrey 11-14: a session clearing these re-issued 108 of 121 spec
-    entries. Ship renders the citation `S-02 (was S-01)` already."""
-    from mu_spec import service
-    from mu_spec.storage import Manifest
+    entries; Ship renders `S-02 (was S-01)` anyway. Now opt-in by kinds=."""
+    from mu_spec.service import check_gates
 
-    graph = Graph([
-        _entry("I-01"), _entry("B-01", "I-01"), _entry("A-01", "B-01"),
-        Entry(id=parse("S-01"), derives_from=(parse("A-01"),), body="old"),
-        Entry(id=parse("S-02"), derives_from=(parse("A-01"),), supersedes=parse("S-01"), body="new"),
-        Entry(id=parse("S-03"), derives_from=(parse("A-01"),), body="Calls S-01's `load`."),
-        _entry("T-02", "S-02"), _entry("T-03", "S-03"),
-    ])
-    manifest = Manifest(project="m", modules={"a.py": {parse("S-02"), parse("S-03")}})
-    report = service._gate_report(graph, manifest)
-    assert "retired_mention" in {c["kind"] for c in report["cosmetic"]}
-    assert "retired_mention" not in {f["kind"] for f in report["findings"]}
+    store = _retired_store(tmp_path)
+    assert check_gates(store, "m")["cosmetic"] == []
+    asked = check_gates(store, "m", {"kinds": "retired_mention"})
+    assert {c["kind"] for c in asked["cosmetic"]} == {"retired_mention"}
 
 
-def test_an_unlinked_mention_is_cosmetic_too():
-    """Andrey 11-15: prose naming an id with no edge to it. Reported, never a
-    reason a project is incomplete."""
-    from mu_spec import service
+def test_dropped_kind_named_returns_dropped(tmp_path):
+    from mu_spec.service import check_gates
 
-    assert "unlinked_mention" in {k for k in service.COSMETIC}
+    store = _retired_store(tmp_path)
+    out = check_gates(store, "m", {"kinds": "undefined_name,unlinked_mention,untested"})
+    assert out["dropped"] == ["undefined_name", "unlinked_mention"]
+    assert {f["kind"] for f in out["findings"]} <= {"untested"}
 
 
 def test_every_kind_has_remedy():

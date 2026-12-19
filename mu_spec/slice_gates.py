@@ -36,10 +36,8 @@ import dataclasses
 import re
 
 from mu_spec.gates import (
-    STDLIB_NAMES,
     Finding,
     Reader,
-    code,
     live_successor,
     spec_facts,
     strict_imports,
@@ -332,61 +330,6 @@ def no_module(manifest: Manifest, graph: Graph) -> list[Finding]:
         )
         for entry in graph.entries()
         if entry.id.layer == SPEC and entry.id not in implemented
-    ]
-
-
-def _uses(text: str, token: str) -> bool:
-    """`token` in `text` as a whole word (`direct` is not in `direction`)."""
-    left = r"(?<!\w)" if re.match(r"\w", token) else ""
-    right = r"(?!\w)" if re.search(r"\w$", token) else ""
-    return re.search(left + re.escape(token) + right, text) is not None
-
-
-def sweep_collisions(manifest: Manifest, graph: Graph) -> list[Finding]:
-    """M7: a spec whose prose has a test sweep a directory for tokens -- one
-    sentence naming `sweep`, a backticked scope ending in `/`, the backticked
-    tokens it bans and the files it allows -- against a sibling spec whose
-    module sits under that scope, is not allowed, and whose code uses one of
-    the tokens without defining it. Both entries are reported. DARK's S-34
-    swept `dark/` for `VARIANT_NAMES` while S-69 required `schema.py` to
-    spell those names out.
-
-    A mechanical approximation: prose mentions, the token's own definer and
-    standard-library names are never a collision, and a sweep phrased
-    without backticked paths is not seen at all."""
-    specs = [e for e in graph.entries() if e.id.layer == SPEC and isinstance(e.body, str)]
-    owns: dict[Identifier, list[str]] = {}
-    for path, ids in sorted(manifest.modules.items()):
-        for i in ids:
-            owns.setdefault(i, []).append(path)
-    hits: dict[Identifier, list[str]] = {}
-    for sweeper in specs:
-        for scope, allowed, banned in code(sweeper.body).sweeps:
-            banned = [t for t in banned if t.strip(".()") not in STDLIB_NAMES]
-            for other in specs:
-                if other.id == sweeper.id:
-                    continue
-                paths = [p for p in owns.get(other.id, ()) if p.startswith(scope) and p not in allowed]
-                if not paths:
-                    continue
-                facts = code(other.body)
-                used = [t for t in banned if t not in facts.local and _uses(facts.code, t)]
-                if not used:
-                    continue
-                tokens = ", ".join(f"`{t}`" for t in used)
-                hits.setdefault(sweeper.id, []).append(
-                    f"its sweep of {', '.join(scope)} bans {tokens}, which {other.id}'s "
-                    f"code in {paths[0]} uses")
-                hits.setdefault(other.id, []).append(
-                    f"its code in {paths[0]} uses {tokens}, which {sweeper.id}'s sweep "
-                    f"of {', '.join(scope)} bans")
-    return [
-        Finding(
-            SWEEP_COLLISION, i,
-            "; ".join(dict.fromkeys(why)) + " -- one of the two has to give: allow "
-            "the file in the sweep, or change the code it requires",
-        )
-        for i, why in hits.items()
     ]
 
 

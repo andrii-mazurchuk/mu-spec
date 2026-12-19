@@ -7,19 +7,15 @@ from __future__ import annotations
 from mu_spec import service
 from mu_spec.body import legacy_imports
 from mu_spec.gates import (
-    UNDEFINED_NAME,
     UNKNOWN_MEMBER,
-    undefined_names,
     unknown_members,
 )
 from mu_spec.graph import Entry, Graph
 from mu_spec.identifiers import parse
 from mu_spec.slice_gates import (
     NO_MODULE,
-    SWEEP_COLLISION,
     UNDECLARED_TEST_PATH,
     no_module,
-    sweep_collisions,
     undeclared_test_paths,
 )
 from mu_spec.storage import Manifest, Slice
@@ -55,8 +51,7 @@ def _code(text):
     return f"```python\n{text}\n```"
 
 
-NEW_KINDS = (UNDEFINED_NAME, UNKNOWN_MEMBER, NO_MODULE, SWEEP_COLLISION, SAME_WAVE_EDGE,
-             UNDECLARED_TEST_PATH)
+NEW_KINDS = (UNKNOWN_MEMBER, NO_MODULE, SAME_WAVE_EDGE, UNDECLARED_TEST_PATH)
 
 
 # -- undeclared_test_path (10-28) --------------------------------------------
@@ -117,55 +112,8 @@ def test_no_new_kind_ever_blocks():
     assert not set(NEW_KINDS) & set(service._BLOCKING)
 
 
-# -- M4 ----------------------------------------------------------------------
-
-
-def test_a_type_no_live_entry_defines_is_reported():
-    g = Graph([
-        _e("S-01", _code("class Statement:\n    verdict: str")),
-        _e("S-02", _code("FIGURES: Mapping[str, Callable[[Analysis], Statement]]\n"
-                         "def regenerate(analysis: Analysis, out: Path) -> None: ...")),
-    ])
-    found = undefined_names(g)
-    assert _ids(found, UNDEFINED_NAME) == ["S-02"]
-    detail = found[0].detail
-    assert "`Analysis`" in detail and "Statement" not in detail
-    # stdlib and typing names are not this project's to define
-    assert "Mapping" not in detail and "Path" not in detail
-
-
-def test_parameters_aliases_and_local_assignments_are_not_references():
-    g = Graph([_e("S-02", _code("def execute(): ...")),
-               _e("S-01", "Imports `execute` as `step_run` (S-02).\n\n"
-                  + _code("Scalar = str | int\n"
-                          "def fuse(xa, Pa, xb, Pb) -> Scalar: ...\n"
-                          "def sigma(x) -> tuple[pts, Wm, Wc]: ...\n"
-                          "step_run(1)"))])
-    assert undefined_names(g, read=lambda e: legacy_imports(e.body) or None) == []
-
-
-def test_an_imported_name_nobody_defines_is_reported():
-    g = Graph([
-        _e("S-01", _code("def record(x): ...")),
-        _e("S-02", "Imports: S-01 record, record_event", "S-01"),
-    ])
-    found = undefined_names(g)
-    assert _ids(found, UNDEFINED_NAME) == ["S-02"]
-    assert "`record_event`" in found[0].detail and "`record`" not in found[0].detail
-
-
-def test_an_imported_module_stem_is_not_an_undefined_name():
-    g = Graph([
-        _e("S-01", "Module: `pkg/model.py`.\n\n" + _code("def f(): ...")),
-        _e("S-02", "Imports: S-01 model", "S-01"),
-    ])
-    assert undefined_names(g) == []
-
-
-def test_names_in_strings_and_comments_are_not_references():
-    g = Graph([_e("S-01", _code('x = "Analysis"  # Analysis lives elsewhere\n'
-                                '"""Prediction is described here."""'))])
-    assert undefined_names(g) == []
+# M4 (undefined_name) and M7 (sweep_collision) were dropped in MS-41 (G-Q1,
+# G-Q3): both parsed a language, which the spec must not.
 
 
 # -- M6 ----------------------------------------------------------------------
@@ -213,39 +161,6 @@ def test_a_spec_no_module_implements_is_reported_once_modules_are_in_use():
     found = no_module(m, g)
     assert _ids(found, NO_MODULE) == ["S-02"]
     assert "declare_module" in [f for f in found if f.kind == NO_MODULE][0].detail
-
-
-# -- M7 ----------------------------------------------------------------------
-
-
-_SWEEP = ("**Nothing outside this module may name a variant.** `tests/test_swarm.py` "
-          "sweeps `pkg/` for the string literals in `VARIANT_NAMES`, allowlisting "
-          "`pkg/control/variant.py`.\n\n" + _code("VARIANT_NAMES = ('direct', 'ekf')"))
-
-
-def test_a_sibling_required_to_use_what_a_sweep_bans_is_reported_on_both():
-    g = Graph([
-        _e("S-01", _SWEEP),
-        _e("S-02", _code("variant: str = setting(check=lambda v: v in VARIANT_NAMES)")),
-        _e("S-03", _code("VARIANT = VARIANT_NAMES[0]")),
-    ])
-    m = _manifest({"pkg/control/variant.py": "S-01", "pkg/config/schema.py": "S-02",
-                   "other/x.py": "S-03"}, listings="S-01 S-02 S-03")
-    found = sweep_collisions(m, g)
-    assert _ids(found, SWEEP_COLLISION) == ["S-01", "S-02"]
-    detail = " | ".join(f.detail for f in found if f.kind == SWEEP_COLLISION)
-    assert "VARIANT_NAMES" in detail and "pkg/config/schema.py" in detail
-
-
-def test_an_allowlisted_file_or_a_prose_mention_is_no_collision():
-    g = Graph([
-        _e("S-01", _SWEEP),
-        _e("S-02", "Imports `VARIANT_NAMES` (S-01) and holds no literal."),
-        _e("S-03", _code("x = VARIANT_NAMES")),
-    ])
-    m = _manifest({"pkg/control/variant.py": "S-01 S-03", "pkg/config/schema.py": "S-02"},
-                  listings="S-01 S-02 S-03")
-    assert _ids(sweep_collisions(m, g), SWEEP_COLLISION) == []
 
 
 # -- M5 ----------------------------------------------------------------------
@@ -303,14 +218,15 @@ def _gates(store, prompts, qs=""):
 
 def _mixed(store, prompts):
     """A blocking orphan (B-01 retired under A-01's feet), a report-only
-    `untested` S-01, and a cosmetic `unlinked_mention` in a body."""
+    `untested` S-01, and a body citing B-01, which then retires -- the
+    opt-in cosmetic `retired_mention`."""
     from test_server import _unsound
 
     mid = seed(store, prompts)
     call(store, prompts, "POST", "/projects/m/amendments",
          {"in_response_to": mid, "slice": "listings", "entries": [
              comply({"layer": "S", "title": "mentions", "derives_from": ["A-01"],
-                     "body": "Unlike S-01, this one sorts."})]})
+                     "body": "Unlike B-01, this one sorts."})]})
     _unsound(store, prompts, mid)
 
 
@@ -336,10 +252,10 @@ def test_summary_counts_report_only(store, prompts):
 
 def test_kinds_opt_in_full(store, prompts):
     _mixed(store, prompts)
-    out = _gates(store, prompts, "?summary=true&kinds=untested,unlinked_mention")
+    out = _gates(store, prompts, "?summary=true&kinds=untested,retired_mention")
     kinds = {f["kind"] for f in out["findings"] + out["cosmetic"]}
-    assert {"untested", "unlinked_mention"} <= kinds
-    assert "untested" not in out["counts"] and "unlinked_mention" not in out["counts"]
+    assert {"untested", "retired_mention"} <= kinds
+    assert "untested" not in out["counts"] and "retired_mention" not in out["counts"]
     only = _gates(store, prompts, "?kinds=untested")
     assert {f["kind"] for f in only["findings"]} == {"untested"} and only["cosmetic"] == []
 
