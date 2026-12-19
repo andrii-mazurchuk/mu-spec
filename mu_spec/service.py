@@ -558,7 +558,7 @@ def _idempotent(store: ProjectStore, project: str, kind: str, body: dict,
 
 ENTRY_FIELDS = frozenset({
     "layer", "title", "body", "purpose", "derives_from", "depends_on",
-    "supersedes", "preserves_interface",
+    "supersedes", "preserves_interface", "edits",
     # Still read, so that a caller using it hears why it is refused.
     "emits_into",
 })
@@ -585,6 +585,52 @@ def submit_amendment(
             lambda: _submit_amendment(store, inbox, project, body, events, now_fn, issues, actor),
             keep=lambda r: bool(r.get("admitted")),
         )
+
+
+def _expand_patch(position: int, item: dict, existing: list[Entry]) -> dict:
+    """MS-33 (C-Q7, D5): `{supersedes, edits: [{old, new}]}` -> a full entry.
+    Each `old` must occur exactly once in the body as it stands after the
+    edits before it. Layer and omitted edges come from the old entry, a
+    retired parent or dependency re-pointed to its live head (item 7)."""
+    where = f"entries[{position}]"
+    if not item.get("supersedes"):
+        raise ServiceError(f"{where}: a patch ('edits') needs 'supersedes' -- the entry it edits")
+    if "body" in item:
+        raise ServiceError(f"{where}: a patch carries 'edits' or a 'body', not both")
+    old = next((e for e in existing if str(e.id) == str(item["supersedes"])), None)
+    if old is None:
+        raise ServiceError(f"{where}: {item['supersedes']} does not exist")
+    edits = item["edits"]
+    if not isinstance(edits, list) or not edits:
+        raise ServiceError(f"{where}: 'edits' must be a non-empty list of {{old, new}}")
+    text = old.body
+    for i, edit in enumerate(edits):
+        if not (isinstance(edit, dict) and isinstance(edit.get("old"), str)
+                and edit["old"] and isinstance(edit.get("new"), str)):
+            raise ServiceError(f"{where}.edits[{i}]: needs a non-empty 'old' and a 'new' string")
+        n = text.count(edit["old"])
+        if n != 1:
+            raise ServiceError(
+                f"{where}.edits[{i}]: 'old' matches {n} times in {old.id}'s body -- "
+                "it must match exactly once; quote more of the surrounding text")
+        text = text.replace(edit["old"], edit["new"], 1)
+    successor = {e.supersedes: e.id for e in existing if e.supersedes is not None}
+
+    def head(ident: Identifier) -> str:
+        seen = {ident}
+        while ident in successor and successor[ident] not in seen:
+            ident = successor[ident]
+            seen.add(ident)
+        return str(ident)
+
+    out = {k: v for k, v in item.items() if k != "edits"}
+    out["body"] = text
+    out.setdefault("layer", old.id.layer)
+    out.setdefault("derives_from", [head(p) for p in old.derives_from])
+    out.setdefault("depends_on", [head(d) for d in old.depends_on])
+    if old.purpose:
+        out.setdefault("purpose", old.purpose)
+    return out
 
 
 def _preserves(by_id: dict, entry: Entry) -> bool:
@@ -893,6 +939,9 @@ def _submit_amendment(
                 + ("; a slice is named once, on the amendment, as 'slice'"
                    if "slice" in unknown else "")
             )
+        if "edits" in item:
+            item = _expand_patch(position, item, existing)
+            items[position] = item
         layer = item.get("layer")
         if layer not in ALL_LAYERS:
             raise ServiceError(f"entry layer must be one of {ALL_LAYERS}")
