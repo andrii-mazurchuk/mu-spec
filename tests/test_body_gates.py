@@ -152,12 +152,16 @@ def test_an_import_outside_the_code_roots_is_external_and_unchecked():
 # -- M3 ----------------------------------------------------------------------
 
 
-def test_a_module_implemented_from_two_slices_has_two_owners():
-    g = Graph([_s("S-01"), _s("S-02"), _s("S-03")])
-    m = _manifest({"dark/x.py": "S-01 S-02 S-03"}, a="S-01 S-02", b="S-03")
-    found = module_gates(m, g)
-    assert _ids(found, SPLIT_OWNERSHIP) == ["S-01", "S-02", "S-03"]
-    assert "dark/x.py" in _detail(found, SPLIT_OWNERSHIP)
+def test_split_ownership_one_per_file():
+    """MS-43 (G-Q3): one finding per file, on its first entry, naming every
+    entry and slice -- not one per entry."""
+    g = Graph([_s("S-01"), _s("S-02"), _s("S-03"), _s("S-04")])
+    m = _manifest({"dark/x.py": "S-01 S-02 S-03", "dark/y.py": "S-02 S-04"},
+                  a="S-01 S-02", b="S-03 S-04")
+    found = [f for f in module_gates(m, g) if f.kind == SPLIT_OWNERSHIP]
+    assert [(str(f.id), f.detail.split(" ")[0]) for f in found] == [
+        ("S-01", "dark/x.py"), ("S-02", "dark/y.py")]
+    assert "S-01, S-02 (a)" in found[0].detail and "S-03 (b)" in found[0].detail
 
 
 def test_a_module_shared_inside_one_slice_is_ordinary_overlap():
@@ -172,7 +176,9 @@ def test_a_test_module_judging_two_slices_has_two_owners():
                Entry(id=parse("T-01"), derives_from=(parse("S-01"),), title="t"),
                Entry(id=parse("T-02"), derives_from=(parse("S-02"),), title="t")])
     m = _manifest({"tests/test_x.py": "T-01 T-02", "dark/a.py": "S-01"}, a="S-01", b="S-02")
-    assert _ids(module_gates(m, g), SPLIT_OWNERSHIP) == ["T-01", "T-02"]
+    found = module_gates(m, g)
+    assert _ids(found, SPLIT_OWNERSHIP) == ["T-01"]  # one per file (MS-43)
+    assert "T-02 (b)" in _detail(found, SPLIT_OWNERSHIP)
 
 
 def test_a_path_under_a_code_root_that_no_module_declares_is_refused():
