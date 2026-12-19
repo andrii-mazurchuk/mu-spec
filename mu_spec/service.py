@@ -21,6 +21,7 @@ dict, so the whole surface is testable without a socket.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -585,6 +586,18 @@ def submit_amendment(
         )
 
 
+def _preserves(by_id: dict, entry: Entry) -> bool:
+    old = by_id.get(entry.supersedes) if entry.supersedes is not None else None
+    if old is None:
+        return False
+    if entry.body == old.body:
+        return True
+    if entry.id.layer not in (SPEC, TEST):
+        return False
+    iface = bodies.interface_text(entry.body, entry.id.layer)
+    return bool(iface) and iface == bodies.interface_text(old.body, old.id.layer)
+
+
 def _amendment_hints(store: ProjectStore, issues: Any, project: str,
                      staged: list[Entry], after: Graph) -> list[dict]:
     """MS-23: body hints for each new entry, then the read-size hint
@@ -924,7 +937,7 @@ def _submit_amendment(
                     if item.get("supersedes")
                     else None
                 ),
-                preserves_interface=item.get("preserves_interface") is True,
+                claimed_preserving=item.get("preserves_interface") is True,
                 rules=RULES_EPOCH,
             )
         )
@@ -933,6 +946,11 @@ def _submit_amendment(
                 f"entries[{position}]: 'preserves_interface' says what a "
                 "supersession leaves intact, and this entry supersedes nothing"
             )
+    # MS-30 (C-Q2, item 4): preservation is computed, never claimed. Same
+    # body word for word: preserves, any layer. S/T: a non-empty interface
+    # identical to the retired one's preserves; an empty one never does.
+    by_id = {e.id: e for e in existing}
+    staged = [dataclasses.replace(e, preserves_interface=_preserves(by_id, e)) for e in staged]
 
     # One session writes one layer. A repair session wrote a behaviour and
     # the architecture deriving from it in a single amendment, so that
@@ -1213,6 +1231,10 @@ def _submit_amendment(
                  for p, rows in enumerate(soft_caps) for row in rows],
         # Report-only (MS-23): never refuses, never touches the verdict.
         "hints": hints,
+        # MS-30: what the author claimed next to what mu-spec computed.
+        "preserving": [{"id": str(e.id), "claimed": e.claimed_preserving,
+                        "computed": e.preserves_interface}
+                       for e in staged if e.supersedes is not None],
         # What this amendment stranded by retiring something. Each of these
         # must be re-derived; until then the graph is unsound and no work
         # package will be issued.

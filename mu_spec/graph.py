@@ -69,6 +69,9 @@ class Entry:
     # call is a judgement about meaning, recorded the way an issue's
     # additive/semantic kind is; getting it wrong is the author's to answer for.
     preserves_interface: bool = False
+    # MS-30 (C-Q6): what the author claimed. Recorded, never acted on; since
+    # MS-30 `preserves_interface` on a new supersession is computed.
+    claimed_preserving: bool = False
     # The rule epoch the entry was admitted under. A rule added for new
     # amendments applies only to entries at or above the epoch that brought
     # it, so an existing corpus is grandfathered, never rewritten. A record

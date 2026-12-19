@@ -125,7 +125,10 @@ def comply(entry):
         return entry
     body = entry.get("body", "")
     if "```" not in body and "Interface: none" not in body.splitlines():
-        body = (body + "\n\n" if body else "") + "```py\nX = 1\n```"
+        # Named after the title: MS-30 computes preservation from the
+        # interface, so a replacement under a new title changes it.
+        name = "X_" + re.sub(r"\W", "_", entry.get("title", ""))
+        body = (body + "\n\n" if body else "") + f"```py\n{name} = 1\n```"
     if entry.get("depends_on") and not body.lstrip().startswith("Imports:"):
         body = "Imports:\n\n" + body
     return {**entry, "body": body}
@@ -3679,6 +3682,8 @@ def test_an_interface_preserving_supersession_strands_nothing(store, prompts):
         "slice": "listings", "in_response_to": mid,
         "entries": [{"layer": "A", "title": "Search runs through an index, reworded",
                      "derives_from": ["B-01"], "supersedes": "A-01",
+                     # MS-30: an A preserves only when its body is unchanged.
+                     "body": body_for("A", "Search runs through an index"),
                      "preserves_interface": True}],
     })
     assert status == 200 and payload["admitted"] is True

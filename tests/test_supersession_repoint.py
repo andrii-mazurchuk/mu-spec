@@ -81,6 +81,11 @@ def supersede(store, prompts, mid, preserves=False):
              "supersedes": "S-01"}
     if preserves:
         entry["preserves_interface"] = True
+        entry["body"] = "```py\nX_charge = 1\n```"  # S-01's interface, unchanged (MS-30)
+    else:
+        # MS-30: preservation is computed, so a non-preserving supersession
+        # needs an interface that actually changed (S-01's fence is X = 1).
+        entry["body"] = "```py\nX = 2\n```"
     return amend(store, prompts, mid, [entry], slice="s")
 
 
