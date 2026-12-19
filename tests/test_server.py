@@ -951,6 +951,19 @@ def test_the_spine_shows_both_edge_kinds(store, prompts):
     assert rows["S-02"]["depends_on"] == ["S-01"]
 
 
+def test_a_work_units_read_set_carries_each_interface(store, prompts):
+    """MS-65: an issue states what it depends on by interface, so the payload
+    carries it -- the view stays header-sized, never the body."""
+    from mu_spec.body import interface_text
+
+    _implemented(store, prompts)
+    _, wp = call(store, prompts, "GET", "/projects/m/units/S-03")
+    (dep,) = wp["read_set"]
+    _, s01 = call(store, prompts, "GET", "/projects/m/entries/S-01")
+    assert dep["id"] == "S-01" and "body" not in dep
+    assert dep["interface"] == interface_text(s01["body"], "S").strip()
+
+
 def test_the_read_set_follows_a_dependency_nobody_declared(store, prompts):
     """The manifest has no field to declare a slice dependency in. payouts
     lands in discovery's read set purely because an entry said so."""

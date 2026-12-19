@@ -324,6 +324,34 @@ _DROP_ORDER = (
 _LAST_LEVEL = 2 + len(_DROP_ORDER)
 
 
+_SERVE_TOO = ("A file is shared: whichever unit reaches it first decides its shape for "
+              "all of these, so design for them too.")
+_NO_INTERFACE = re.compile(r"^\s*Interface:\s*none\b", re.M | re.I)
+
+
+def _interface(entry: dict) -> str:
+    """An entry's interface (E-Q6): its fences and Imports/Errors lines.
+    `interface` when the payload carries it, else read off the body."""
+    if entry.get("interface") is not None:
+        return entry["interface"]
+    body = entry.get("body") or ""
+    try:
+        layer = parse_id(str(entry.get("id"))).layer
+    except InvalidIdentifier:
+        return ""
+    return bodies.interface_text(body, layer).strip()
+
+
+def _shape(entry: dict) -> str:
+    """What a co-served contract shows: its interface. An entry that says
+    `Interface: none` shows nothing; a legacy one with no fence at all
+    goes in full, as before (backward compat)."""
+    body = entry.get("body") or ""
+    if not body or _NO_INTERFACE.search(body):
+        return ""
+    return _interface(entry) or _text(body)
+
+
 def _render(payload, repo, cut_seq, extra_labels, batch, existing=frozenset(), retired=None, *,
             level: int) -> Ticket:
     inline = level == 0
@@ -449,23 +477,14 @@ def _render(payload, repo, cut_seq, extra_labels, batch, existing=frozenset(), r
         context_ids = [i for i in where if not on_main[i]]
         if "file_scope" not in dropped:
             out.append("## Other contracts these files must also serve")
-            out.append(
-                "A unit is one contract; a file is not. Whichever unit reaches a "
-                "file while it is still empty decides its shape for all of them, "
-                "so design for these too. Listed by title only to fit the "
-                "tracker: read each in full with mu-spec `get_entry`."
-            )
+            out.append(_SERVE_TOO)
             out.append(_bullets(
                 line(entry[i]) + f" — `{paths[0]}`"
                 + (f" (+{len(paths) - 1} more)" if len(paths) > 1 else "")
                 for i, paths in where.items()))
     elif scope:
         out.append("## Other contracts these files must also serve")
-        out.append(
-            "A unit is one contract; a file is not. Whichever unit reaches a "
-            "file while it is still empty decides its shape for all of them, "
-            "so design for these too."
-        )
+        out.append(_SERVE_TOO)
         written: set = set()
         for path, others in scope.items():
             out.append(f"**`{path}`**")
@@ -473,7 +492,8 @@ def _render(payload, repo, cut_seq, extra_labels, batch, existing=frozenset(), r
             # its shape is the code now, so the others go as titles.
             exists = any(o.get("unit") in existing for o in others)
             for other in others:
-                if exists or not inline or not other.get("body") or other.get("id") in written:
+                shape = _shape(other)
+                if exists or not inline or not shape or other.get("id") in written:
                     # Listed, not repeated: a contract serving two files is
                     # written out under the first and named under the second.
                     out.append(line(other))
@@ -482,48 +502,41 @@ def _render(payload, repo, cut_seq, extra_labels, batch, existing=frozenset(), r
                     continue
                 written.add(other.get("id"))
                 out.append(f"#### {other.get('id')} — {cite(other, _respell(other.get('title', '')))}")
-                out.append(cite(other, _text(other["body"])))
+                out.append(cite(other, shape))
 
+    # S-Q2: the chain above as titles, every layer.
     if payload.get("justification"):
         out.append("## Why this exists")
-        out.append(
-            "The derivation chain above this contract, nearest last. One "
-            "chain: every entry in a unit shares an anchor and so an ancestry."
-        )
-        # Consecutive title-only ancestors make one list. A body interrupts it,
-        # because a paragraph between two items ends the list anyway.
-        run: list[str] = []
-        for ancestor in payload["justification"]:
-            run.append(line(ancestor))
-            if ancestor.get("body"):
-                out.append(_bullets(run))
-                run = []
-                out.append(cite(ancestor, _text(ancestor["body"])))
-        if run:
-            out.append(_bullets(run))
+        out.append("The derivation chain above this contract, nearest last.")
+        out.append(_bullets(line(ancestor) for ancestor in payload["justification"]))
 
+    # S-Q2: what this depends on, by interface; a test issue also carries the
+    # spec entry it judges, in full.
     context = list(payload.get("read_set") or ())
-    if context:
+    anchor_body = next((a for a in payload.get("justification") or ()
+                        if is_test_key(key) and a.get("body")
+                        and str(a.get("id")) == anchor_of(str(unit.get("anchor") or key))), None)
+    if context or anchor_body:
         out.append("## Read-only context")
-        out.append(
-            "Contracts this one depends on, owned by other units. Read them; "
-            "do not change them."
-        )
-        out.append(_bullets(line(entry) for entry in context))
+        out.append("Owned by other units: read, never change.")
+        if anchor_body:
+            out.append(f"#### {anchor_body.get('id')} — "
+                       f"{cite(anchor_body, _respell(anchor_body.get('title', '')))} (judged here)")
+            out.append(cite(anchor_body, _text(anchor_body["body"])))
+        for entry in context:
+            out.append(line(entry))
+            face = _interface(entry)
+            if face:
+                out.append(cite(entry, face))
 
     if payload.get("tests"):
         out.append("## Scenarios that judge this")
-        out.append(
-            "These exist as files and are expected to pass when you are done."
-        )
+        out.append("They exist as files and must pass when you are done.")
         out.append(_bullets(line(test) for test in payload["tests"]))
 
     if payload.get("tests_pending"):
         out.append("## Specified but not yet implemented")
-        out.append(
-            "Written as scenarios, not yet built, and **not** expected to "
-            "pass. They order nothing."
-        )
+        out.append("Scenarios not yet built: not expected to pass, and they order nothing.")
         out.append(
             _bullets(f"- `{identifier}`" for identifier in payload["tests_pending"])
         )
@@ -531,8 +544,7 @@ def _render(payload, repo, cut_seq, extra_labels, batch, existing=frozenset(), r
             cite({"id": identifier}, "")
 
     if omitted:
-        out.append("*Omitted to fit the tracker:* " + ", ".join(omitted)
-                   + ". Read them with mu-spec `get_work_unit`.")
+        out.append("*Omitted to fit the tracker:* " + ", ".join(omitted) + ".")
 
     # Last, deliberately. The first screen belongs to the contract and the
     # write set -- an agent that reads only that far must still know its
