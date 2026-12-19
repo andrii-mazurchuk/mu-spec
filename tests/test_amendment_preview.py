@@ -195,6 +195,28 @@ def test_the_s325_oracle_reaches_t571_and_t554():
     assert {"T-571", "T-554"} <= set(found)
 
 
+def test_preview_lists_would_strand(store, prompts, mid):
+    """MS-35 (C-Q10): the direct dependents that would strand, as id+title,
+    and the downstream cone as counts per layer."""
+    _, preview = amend(store, prompts, mid, SUPERSEDE, slice="s", dry_run=True)
+    assert {"id": "S-02", "title": "refund"} in preview["would_strand"]
+    assert {r["id"] for r in preview["would_strand"]} == {r["id"] for r in preview["stale_references"]}
+    assert preview["cone"].get("test", 0) >= 1 and sum(preview["cone"].values()) == len(preview["blast_radius"])
+
+
+def test_preview_lists_open_issues_on_superseded(store, prompts, mid):
+    """MS-35 (IM-Q2 A, D12): open issues on what the amendment retires, in
+    the preview and the commit reply alike."""
+    call(store, prompts, "POST", "/projects/m/issues",
+         {"target": "S-01", "kind": "semantic", "claim": "wrong", "raised_by": "x"})
+    call(store, prompts, "POST", "/projects/m/issues",
+         {"target": "S-02", "kind": "semantic", "claim": "elsewhere", "raised_by": "x"})
+    _, preview = amend(store, prompts, mid, SUPERSEDE, slice="s", dry_run=True)
+    assert [i["target"] for i in preview["open_issues_on_superseded"]] == ["S-01"]
+    _, done = amend(store, prompts, mid, SUPERSEDE, slice="s")
+    assert [i["target"] for i in done["open_issues_on_superseded"]] == ["S-01"]
+
+
 def test_tools_offer_the_preview_on_submit_amendment():
     tool = next(t for t in _tools() if t["name"] == "submit_amendment")
     assert tool["input_schema"]["properties"]["dry_run"] == {"type": "boolean"}
