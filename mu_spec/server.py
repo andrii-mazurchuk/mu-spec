@@ -160,6 +160,9 @@ def _tools() -> list[dict[str, Any]]:
         }
 
     s = {"type": "string"}
+    boolean = {"type": "boolean"}
+    SHORT = (" `full: false` replies with only {id, status, round?} instead "
+             "of the echo.")
     strings = {"type": "array", "items": s}
     return [
         tool(
@@ -465,7 +468,7 @@ def _tools() -> list[dict[str, Any]]:
             "you might retry: a call can time out and still land, and a "
             "retry without a key files the issue twice. The same key in "
             "this project returns the original issue (same id, `replayed: "
-            "true`) and files nothing; with a different body it is a 409.",
+            "true`) and files nothing; with a different body it is a 409." + SHORT,
             "POST",
             "/projects/{project}/issues",
             {
@@ -478,6 +481,7 @@ def _tools() -> list[dict[str, Any]]:
                 "round": {"type": "integer"},
                 "raised_while": s,
                 "idempotency_key": s,
+                "full": boolean,
             },
             ("project", "target", "kind", "claim"),
         ),
@@ -506,10 +510,10 @@ def _tools() -> list[dict[str, Any]]:
             "the person reading an escalation has to go on. Resolving an "
             "issue whose target was superseded replies `lineage_ok`: whether "
             "`produced` holds an entry in the target's successor chain "
-            "(reported, never refused).",
+            "(reported, never refused)." + SHORT,
             "POST",
             "/projects/{project}/issues/{iid}/close",
-            {"project": s, "iid": s,
+            {"project": s, "iid": s, "full": boolean,
              "status": enum(("resolved", "rejected", "escalated", "deferred", "open")),
              "note": s, "produced": strings},
             ("project", "iid"),
@@ -518,7 +522,7 @@ def _tools() -> list[dict[str, Any]]:
             "retarget_issue",
             "Move an issue whose target was superseded onto the live head of "
             "that target's supersession chain (list_issues shows it as "
-            "`successor`). There is no target to pass: anywhere else is a "
+            "`successor`). There is no target to pass -- anywhere else is a "
             "new issue. Refused when the target is still live, or when the "
             "chain forks. The old target stays in the issue's history.",
             "POST",
@@ -896,10 +900,11 @@ def _tools() -> list[dict[str, Any]]:
             "`auditor` and `run_id` are free text naming you and the run. "
             "This stores references only: it never judges, scores or gates "
             "anything, and refuses only a name that does not exist. Read "
-            "audits back with list_events, kind `audit`.",
+            "audits back with list_events, kind `audit`." + SHORT,
             "POST",
             "/projects/{project}/audits",
             {
+                "full": boolean,
                 "project": s,
                 "scope": strings,
                 "layer": enum(AUDIT_LAYERS),
@@ -1677,6 +1682,16 @@ def _route_of(method: str, raw_path: str) -> tuple[str | None, dict[str, str]]:
     return None, {}
 
 
+def _short(reply: dict, body: dict | None) -> dict:
+    """`full: false` on a write (D16): only what the caller acts on. The
+    echo stays the default until MS-83."""
+    if (body or {}).get("full", True) is not False:
+        return reply
+    if "seq" in reply:  # an audit is an event: its id is the seq
+        return {"id": reply["seq"], "status": reply["facts"]["outcome"]}
+    return {k: reply[k] for k in ("id", "status", "round", "holds") if k in reply}
+
+
 def handle(
     method: str,
     raw_path: str,
@@ -1994,16 +2009,16 @@ def _handle(
             return 200, JSON, json.dumps(service.list_events(events, None, query))
 
         if name == "record_audit":
-            return 201, JSON, json.dumps(service.record_audit(
-                store, issues, project, body, events, now_fn, actor))
+            return 201, JSON, json.dumps(_short(service.record_audit(
+                store, issues, project, body, events, now_fn, actor), body))
 
         if name == "raise_issue":
             return (
                 201,
                 JSON,
-                json.dumps(
-                    service.raise_issue(store, issues, project, body or {}, now_fn, events, actor)
-                ),
+                json.dumps(_short(
+                    service.raise_issue(store, issues, project, body or {}, now_fn, events, actor),
+                    body)),
             )
 
         if name == "list_issues":
@@ -2013,11 +2028,10 @@ def _handle(
             return (
                 200,
                 JSON,
-                json.dumps(
+                json.dumps(_short(
                     service.close_issue(
                         issues, params["iid"], body, now_fn, actor, events, store
-                    )
-                ),
+                    ), body)),
             )
 
         if name == "retarget_issue":
