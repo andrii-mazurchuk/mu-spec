@@ -576,6 +576,23 @@ def _tools() -> list[dict[str, Any]]:
             ("project", "iid"),
         ),
         tool(
+            "get_holds",
+            "What a semantic change to an entry holds: the cone (the entry, its "
+            "descendants and everything depending on it, counted by layer) and "
+            "every shipped work unit carrying any of it, each with its GitHub "
+            "issue number, `state` (open/closed/unknown) and `checked_at`, from "
+            "mu-spec's GitHub cache -- never a live GitHub call. `issue=iss-N` "
+            "uses that issue's target and kind (additive holds nothing); "
+            "`entry=<id>` treats the change as semantic. Over 50 units it "
+            "returns `work_units_count` and the issue numbers only. A semantic "
+            "raise_issue reply carries the same `holds`. Suspending the held "
+            "issues is the caller's job, with its own label.",
+            "GET",
+            "/projects/{project}/holds",
+            {"project": s, "issue": s, "entry": s},
+            ("project",),
+        ),
+        tool(
             "retarget_issue",
             "Move an issue whose target was superseded onto the live head of "
             "that target's supersession chain (list_issues shows it as "
@@ -1696,6 +1713,7 @@ _ROUTES: list[tuple[str, "re.Pattern[str]", str]] = [
         re.compile(rf"^/projects/{_P}/issues/(?P<iid>[A-Za-z0-9_-]+)/retarget$"),
         "retarget_issue",
     ),
+    ("GET", re.compile(rf"^/projects/{_P}/holds$"), "get_holds"),
     ("GET", re.compile(rf"^/projects/{_P}/reconcile$"), "reconcile"),
     # Analysis. Reported, never enforced -- no gate fires on any of it.
     ("GET", re.compile(rf"^/projects/{_P}/slicing/candidates$"), "candidates"),
@@ -2153,6 +2171,9 @@ def _handle(
         if name == "retarget_issue":
             return 200, JSON, json.dumps(service.retarget_issue(
                 store, issues, project, params["iid"], now_fn, events, actor))
+
+        if name == "get_holds":
+            return 200, JSON, json.dumps(service.get_holds(store, issues, project, query))
 
         if name == "reconcile":
             return (

@@ -58,6 +58,8 @@ def test_write_reply_short_when_full_false(store, prompts):
     _, echoed = call(store, prompts, "POST", "/projects/m/issues", raise_)
     assert "claim" in echoed
     _, short = call(store, prompts, "POST", "/projects/m/issues", {**raise_, "full": False})
+    held = short.pop("holds")  # MS-59: an additive issue holds nothing
+    assert held["work_units"] == []
     assert short == {"id": "iss-0002", "status": "open", "round": 1}
 
     _, closed = call(store, prompts, "POST", "/projects/m/issues/iss-0002/close",
