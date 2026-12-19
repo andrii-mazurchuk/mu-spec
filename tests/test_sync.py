@@ -1693,6 +1693,70 @@ def test_claimed_issue_with_context_only_change_is_left_alone(tmp_path):
     assert "team:x" not in gh.issues[3]["labels"]
 
 
+# -- MS-61: resume after a dead press -------------------------------------------
+
+
+class Died(BaseException):
+    """The process going away mid-press: nothing in emit catches it."""
+
+
+def test_dead_press_resumes_without_duplicate(tmp_path):
+    gh = Tracker()
+    create = gh.create_issue
+
+    def dies_after_second(repo, title, body, labels=()):
+        issue = create(repo, title, body, labels)
+        if issue.number == 2:
+            raise Died()
+        return issue
+
+    gh.create_issue = dies_after_second
+    try:
+        ship(tmp_path, gh)
+    except Died:
+        pass
+    gh.create_issue = create
+    result = ship(tmp_path, gh)
+    assert gh.n == 3, "S-01 (#2) adopted, only S-02 created"
+    assert [(r["op"], r["key"]) for r in result["resumed"]] == [("create_issue", "S-01")]
+    assert ship(tmp_path, gh)["resumed"] == [], "reported once, then closed out"
+
+
+def test_stuck_hold_cleared_next_press(tmp_path):
+    gh = Tracker()
+    ship(tmp_path, gh)
+    update = gh.update_issue
+
+    def dies(*a, **k):
+        raise Died()
+
+    gh.update_issue = dies
+    try:
+        ship(tmp_path, gh, bodies={"S-02": "the contract, revised"})
+    except Died:
+        pass
+    assert HOLD in gh.issues[3]["labels"], "the dead press left its hold"
+    gh.update_issue = update
+    result = ship(tmp_path, gh, bodies={"S-02": "the contract, revised"})
+    assert HOLD not in gh.issues[3]["labels"]
+    assert "revised" in gh.issues[3]["body"], "the edit it died in is completed"
+    assert [h["number"] for h in result["holds_released"]] == [3]
+
+
+def test_a_stuck_hold_that_cannot_be_read_names_its_remedy(tmp_path):
+    gh = Tracker()
+    ship(tmp_path, gh)
+    gh.update_issue = lambda *a, **k: (_ for _ in ()).throw(Died())
+    try:
+        ship(tmp_path, gh, bodies={"S-02": "x"})
+    except Died:
+        pass
+    gh.fail_reads.add(3)
+    result = ship(tmp_path, gh, only="S-01")
+    (stuck,) = result["holds_stuck"]
+    assert stuck["number"] == 3 and "mu-spec:editing" in stuck["remedy"]
+
+
 # -- MS-60: the write-ahead journal ---------------------------------------------
 
 
