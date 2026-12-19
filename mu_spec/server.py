@@ -486,7 +486,9 @@ def _tools() -> list[dict[str, Any]]:
             "The issue queue for a project. Filter by status "
             "(open/resolved/escalated/rejected/deferred) or by the slice an "
             "issue targets. `deferred` in the reply counts parked issues "
-            "whatever the filter.",
+            "whatever the filter. Each issue carries `target_live`, and "
+            "when false, `successor`: the live head of the target's "
+            "supersession chain (report-only; nothing is closed for it).",
             "GET",
             "/projects/{project}/issues",
             {"project": s, "status": enum(ISSUE_STATUSES), "slice": s},
@@ -1973,7 +1975,7 @@ def _handle(
             )
 
         if name == "list_issues":
-            return 200, JSON, json.dumps(service.list_issues(issues, project, query))
+            return 200, JSON, json.dumps(service.list_issues(store, issues, project, query))
 
         if name == "close_issue":
             return (

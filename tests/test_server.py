@@ -1308,7 +1308,8 @@ def test_the_router_sees_headers_not_assumptions(store, prompts):
     header = payload["batches"][0]["issues"][0]
     assert "assumption" not in header
     assert set(header) == {
-        "id", "target", "target_slice", "raised_by", "kind", "claim", "round"
+        "id", "target", "target_slice", "raised_by", "kind", "claim", "round",
+        "target_live", "successor",  # MS-53, computed on read
     }
     _, listed = call(store, prompts, "GET", "/projects/m/issues")
     assert listed["issues"][0]["assumption"] == "assumed the old shape holds"

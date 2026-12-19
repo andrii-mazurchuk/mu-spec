@@ -488,6 +488,47 @@ def test_each_transition_appends_a_line_with_at_and_by(tmp_path):
     ]
 
 
+# -- MS-53: target_live / successor --------------------------------------------
+
+
+def _served(tmp_path):
+    from test_server import call, seed
+
+    from mu_spec.storage import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    prompts = tmp_path / "prompts"
+    prompts.mkdir()
+    (prompts / "default.md").write_text("x", encoding="utf-8")
+    return store, prompts, seed(store, prompts), call
+
+
+def test_issue_on_retired_target_shows_successor(tmp_path):
+    """Report-only (IM-Q2 B): an issue whose target was superseded says so
+    and names the lineage's live head; nothing is closed for it."""
+    store, prompts, mid, call = _served(tmp_path)
+    for target in ("B-01", "S-01"):
+        call(store, prompts, "POST", "/projects/m/issues",
+             {"target": target, "kind": "semantic", "claim": "x"})
+    _, out = call(store, prompts, "POST", "/projects/m/amendments", {
+        "in_response_to": "iss-0001",
+        "entries": [{"layer": "B", "title": "search by keyword, ranked",
+                     "derives_from": ["I-01"], "supersedes": "B-01"}]})
+    assert out.get("created"), out
+    new_b = out["created"][0]
+
+    _, listed = call(store, prompts, "GET", "/projects/m/issues")
+    rows = {i["target"]: i for i in listed["issues"]}
+    assert (rows["B-01"]["target_live"], rows["B-01"]["successor"]) == (False, new_b)
+    assert (rows["S-01"]["target_live"], rows["S-01"]["successor"]) == (True, None)
+    assert rows["B-01"]["status"] == "open"
+
+    _, rec = call(store, prompts, "GET", "/projects/m/reconcile")
+    heads = {h["target"]: h for b in rec["batches"] for h in b["issues"]}
+    assert heads["S-01"]["target_live"] is True
+    assert "successor" in heads["S-01"]
+
+
 # -- MS-52: raised_while -------------------------------------------------------
 
 
