@@ -59,3 +59,31 @@ def test_the_flag_needs_an_issue_citation(store, prompts):
     mid = seed(store, prompts)
     status, out = fix(store, prompts, mid, closes_issue=True)
     assert status == 400 and "closes_issue" in out["error"]
+
+
+# -- MS-36: a list, checked (D12) ----------------------------------------------
+
+
+def test_closes_issue_list_closes_each(store, prompts):
+    """The cited issue and another open issue on the entry it retires."""
+    seed(store, prompts)
+    cited = raise_issue(store, prompts)
+    other = raise_issue(store, prompts)
+    status, out = fix(store, prompts, cited, closes_issue=[cited, other])
+    assert status == 200, out
+    assert out["closed_issues"] == [cited, other]
+    for iid in (cited, other):
+        closed = issue_status(store, prompts, iid)
+        assert closed["status"] == "resolved" and closed["resolution"]["produced"] == out["created"]
+
+
+def test_closes_issue_unrelated_target_refused(store, prompts):
+    seed(store, prompts)
+    cited = raise_issue(store, prompts)
+    elsewhere = raise_issue(store, prompts, target="A-01")
+    status, out = fix(store, prompts, cited, closes_issue=[elsewhere])
+    assert status == 400
+    assert elsewhere in out["error"] and "A-01" in out["error"]
+    assert issue_status(store, prompts, cited)["status"] == "open"  # nothing written
+    status, out = fix(store, prompts, cited, closes_issue=["iss-9999"])
+    assert status == 400 and "iss-9999" in out["error"]
