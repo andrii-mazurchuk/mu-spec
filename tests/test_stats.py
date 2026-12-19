@@ -210,6 +210,24 @@ def test_counters_per_tool(tmp_path):
     assert json.loads(raw)["metrics"]["log_dropped"] == 0
 
 
+def test_in_flight_counts_running_presses(tmp_path):
+    """Item 17 (Andrey 12-19), gateway standard 5c83fab: deploy.sh refuses
+    while metrics.in_flight > 0, so a deploy never kills a Ship mid-press."""
+    from mu_spec.emit import Runs
+
+    store = _project_in(tmp_path, "f")
+    held = []
+    runs = Runs(spawn=held.append)  # started, never finished: in flight
+    _, _, raw = handle("GET", "/stats", store, store.root(), runs=runs)
+    assert json.loads(raw)["metrics"]["in_flight"] == 0
+    runs.start("m", lambda report: {})
+    _, _, raw = handle("GET", "/stats", store, store.root(), runs=runs)
+    assert json.loads(raw)["metrics"]["in_flight"] == 1
+    held.pop()()  # the press finishes
+    _, _, raw = handle("GET", "/stats", store, store.root(), runs=runs)
+    assert json.loads(raw)["metrics"]["in_flight"] == 0
+
+
 def test_list_projects_rows(tmp_path):
     """D23 (MS-74): list_projects can return the /stats row per project.
     Opt-in until MS-83 (item 1: the live driver may read the names list)."""
