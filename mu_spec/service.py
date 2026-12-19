@@ -2883,6 +2883,8 @@ def _work_unit(graph, manifest, projection, renamed, by_key, unit_of,
             view = _entry_view(found, full=False)
             view["slice"] = manifest.slice_of(target)
             view["unit"] = unit_of.get(target)
+            # MS-65: the issue states a dependency by its interface.
+            view["interface"] = bodies.interface_text(found.body, found.id.layer).strip()
             read_set.append(view)
 
     # Everything else this unit's files must eventually hold.

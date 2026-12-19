@@ -474,7 +474,8 @@ def test_provenance_lines_leave_every_rendered_body():
     }
     body = render(payload).body
     assert "Supersedes" not in body and "iss-0022" not in body
-    assert "Build it." in body and "Shared." in body and "Why." in body
+    # "Why." was the parent's body: since MS-65 the chain above is titles only.
+    assert "Build it." in body and "Shared." in body and "Why." not in body
 
 
 def test_a_ticket_says_which_entries_its_text_cites_and_where():
@@ -544,9 +545,10 @@ def test_a_retired_citation_names_its_live_successor_then_itself():
     assert "Calls `make` (S-19 (was S-09))." in ticket.body
     assert "### S-01 — after S-19 (was S-09)" in ticket.body
     assert "Also S-19 (was S-09)." in ticket.body, "either spelling"
-    assert "Extends A-12 (was A-02)'s rule." in ticket.body
     assert ("S-09", "S-19", "S-01") in ticket.rewritten
-    assert ("A-02", "A-12", "A-02") in ticket.rewritten
+    # The parent's body ("Extends A-02's rule.") no longer renders (MS-65,
+    # titles-only chain), so nothing of it is rewritten.
+    assert "Extends A-" not in ticket.body
 
 
 def test_a_quoted_id_is_test_data_and_is_never_rewritten():
@@ -620,7 +622,7 @@ def test_co_served_contracts_that_overflow_even_as_titles_go_one_line_each():
     ticket = render(payload, repo="o/n", cut_seq=1)
     assert len(ticket.body) <= BODY_LIMIT - FOLLOW_UP_ROOM
     assert "## Other contracts these files must also serve" in ticket.body
-    assert "get_entry" in ticket.body
+    assert "get_entry" not in ticket.body  # self-contained since MS-65
     # Each co-served entry once, with the file it lives in.
     assert ticket.body.count("`T-905` — scenario 5 ") == 1
     assert "`tests/test_0.py` (+10 more)" in ticket.body
@@ -660,3 +662,71 @@ def test_a_small_unit_renders_exactly_as_before():
         body = render(payload).body
         assert body == _render(payload, None, None, (), None, level=0).body
         assert "get_entry" not in body and "Omitted" not in body
+
+
+# -- MS-65: issue content restated (S-Q1, S-Q2) ---------------------------------
+
+FENCED = "Prose about the store.\n\n```python\nclass Store:\n    def get(self, k): ...\n```"
+
+
+def _restated() -> dict:
+    return {
+        **IMPL,
+        "justification": [
+            {"id": "I-12", "title": "Every artifact must be intelligible"},
+            {"id": "A-02", "title": "A setting's meaning is declared where it is",
+             "body": "the full parent body"},
+        ],
+        "read_set": [{"id": "S-09", "title": "the store", "body": FENCED}],
+        "file_scope": {"dark/config/declare.py": [
+            {"id": "S-02", "title": "Provisional", "body": FENCED.replace("Store", "Prov")}]},
+    }
+
+
+def test_issue_sections_and_order():
+    body = render(_restated()).body
+    heads = ("## Contract", "## Files you may write", "## Blocked by", "## Must not run",
+             "## Other contracts", "## Why this exists", "## Read-only context",
+             "## Scenarios that judge this")
+    order = [body.index(h) for h in heads]
+    assert order == sorted(order)
+    other = body.split("## Other contracts")[1].split("\n## ")[0]
+    assert "class Prov:" in other and "Prose about the store." not in other
+    why = body.split("## Why this exists")[1].split("\n## ")[0]
+    assert "A setting's meaning" in why and "the full parent body" not in why
+    reads = body.split("## Read-only context")[1].split("\n## ")[0]
+    assert "class Store:" in reads and "Prose about the store." not in reads
+    # Boilerplate: at most one line between a heading and its content.
+    for section in body.split("\n## ")[1:]:
+        lines = [l for l in section.split("\n")[1:] if l.strip()]
+        prose = [l for l in lines if not l.startswith(("-", "#", "`", "*", ">", " "))]
+        assert len(prose) <= 1 or section.startswith(("Contract", "Read-only", "Other",
+                                                       "Machine")), section[:40]
+
+
+def test_no_get_entry_fallback():
+    """S-Q1: an issue is self-contained -- it never sends the reader back to
+    mu-spec, not even when it had to shrink to fit."""
+    for payload in (_restated(), _shared_test_files(), _shared_test_files(entries=320)):
+        body = render(payload).body
+        assert "get_entry" not in body and "get_work_unit" not in body
+
+
+def test_test_issue_has_anchor_body():
+    """A test issue carries its anchor S in full (read-only), and the chain
+    above it as titles."""
+    payload = {**_test_unit(), "justification": [
+        {"id": "A-02", "title": "parent"},
+        {"id": "S-01", "title": "`declare.py` is the declaration primitive",
+         "body": "ANCHOR BODY in full."}]}
+    body = render(payload).body
+    reads = body.split("## Read-only context")[1].split("\n## ")[0]
+    assert "ANCHOR BODY in full." in reads
+    assert "ANCHOR BODY" not in body.split("## Why this exists")[1].split("\n## ")[0]
+
+
+def test_a_legacy_contract_without_a_fence_still_travels_in_full():
+    """Backward compat: an old S stated its shape in prose. With no interface
+    to extract, the co-served contract goes as before rather than as a bare
+    title."""
+    assert "`Provisional(value, reason)` is a frozen dataclass." in render(_with_scope_body()).body
