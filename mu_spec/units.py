@@ -74,23 +74,39 @@ LEGACY_TEST_SUFFIX = ":T"
 SUFFIX_PATTERN = "(?:" + "|".join(map(re.escape, (TEST_SUFFIX, LEGACY_TEST_SUFFIX))) + ")"
 
 
+# A test unit's suffix: `-T`, or `-T<n>` for one part of a split (MS-67), or
+# the legacy `:T`.
+_TEST_TAIL = re.compile(rf"(?:{re.escape(TEST_SUFFIX)}(\d*)|{re.escape(LEGACY_TEST_SUFFIX)})$")
+
+
 def is_test_key(key: str) -> bool:
-    """Whether a unit key names a test unit, in either spelling.
+    """Whether a unit key names a test unit, in either spelling, whole or a
+    part (`S-01-T2`).
 
     One function rather than `endswith` at three call sites: the suffix was
     hardcoded in two of them, so changing it in the constant would have left
     render.py quietly calling every test unit an implementation unit -- and
     the emitted `kind` is what a consumer routes on.
     """
-    return key.endswith(TEST_SUFFIX) or key.endswith(LEGACY_TEST_SUFFIX)
+    return bool(_TEST_TAIL.search(key))
 
 
 def anchor_of(key: str) -> str:
-    """A unit key without its kind suffix, in either spelling."""
-    for suffix in (TEST_SUFFIX, LEGACY_TEST_SUFFIX):
-        if key.endswith(suffix):
-            return key[: -len(suffix)]
-    return key
+    """A unit key without its kind suffix (and part number), in either spelling."""
+    return _TEST_TAIL.sub("", key)
+
+
+def part_of(key: str) -> str:
+    """The part number of a split test unit's key (`S-01-T2` -> "2"), else ""."""
+    found = _TEST_TAIL.search(key)
+    return (found.group(1) or "") if found else ""
+
+
+def mates(key: str, keys) -> list[str]:
+    """The test units an implementation unit follows: its whole `-T`, or
+    every part of a split one (MS-67)."""
+    return sorted(k for k in keys if is_test_key(k) and anchor_of(k) == anchor_of(key)
+                  and not is_test_key(key))
 
 
 def canonical_key(key: str) -> str:
@@ -108,12 +124,12 @@ def canonical_key(key: str) -> str:
     no claim about what a key may be, it only normalises the ones it
     recognises.
     """
-    tests = key.endswith(TEST_SUFFIX) or key.endswith(LEGACY_TEST_SUFFIX)
+    tests = is_test_key(key)
     try:
         base = str(parse(anchor_of(key)))
     except InvalidIdentifier:
         return key
-    return base + (TEST_SUFFIX if tests else "")
+    return base + (TEST_SUFFIX + part_of(key) if tests else "")
 
 
 def unit_key(anchor: Identifier, tests: bool = False) -> str:
@@ -418,9 +434,11 @@ def _build(
     entry_slice: dict[Identifier, str],
     graph: Graph,
     lineage: bool = True,
+    whole: frozenset = frozenset(),
 ) -> list[Unit]:
     """One unit per implemented spec entry, plus one per spec entry with
-    built scenarios.
+    built scenarios (split into parts over SPLIT_BUDGET unless its key is
+    in `whole`).
 
     A module appearing in several units is normal, and is exactly what
     `overlap` reports. It is not grouped away: grouping is what made unit
@@ -471,21 +489,41 @@ def _build(
                 held = (anchor,) if anchor in entry_modules else ()
             if not held:
                 continue
-            modules = tuple(sorted({m for e in held for m in entry_modules[e]}))
-            slices = tuple(
-                sorted({entry_slice[e] for e in held if e in entry_slice})
-            )
-            units.append(
-                Unit(
-                    key=unit_key(base, tests),
-                    anchor=anchor,
-                    entries=held,
-                    modules=modules,
-                    slices=slices,
-                    body_bytes=sized(held),
+            key = unit_key(base, tests)
+            groups = [held]
+            if tests and key not in whole and _chars(graph, held) > SPLIT_BUDGET:
+                # S-Q9/D25 (MS-67): by test file, deterministically. A
+                # scenario in two files goes with the first of them.
+                by_file: dict[str, list[Identifier]] = {}
+                for e in held:
+                    by_file.setdefault(min(entry_modules[e]), []).append(e)
+                if len(by_file) > 1:
+                    groups = [tuple(by_file[f]) for f in sorted(by_file)]
+            for n, group in enumerate(groups, 1):
+                modules = tuple(sorted({m for e in group for m in entry_modules[e]}))
+                slices = tuple(
+                    sorted({entry_slice[e] for e in group if e in entry_slice})
                 )
-            )
+                units.append(
+                    Unit(
+                        key=key + (str(n) if len(groups) > 1 else ""),
+                        anchor=anchor,
+                        entries=tuple(group),
+                        modules=modules,
+                        slices=slices,
+                        body_bytes=sized(tuple(group)),
+                    )
+                )
     return units
+
+
+# MS-67 (S-Q9): above this many characters of scenario bodies a test unit
+# splits by file. ~90% of spec entries keep one test issue at this size.
+SPLIT_BUDGET = 12_000
+
+
+def _chars(graph: Graph, entries) -> int:
+    return sum(len(e.body) for i in entries if (e := graph.get(i)) is not None)
 
 
 # A dotted module as a scenario names one: `dark.health.preconditions`.
@@ -639,9 +677,8 @@ def _edges(units: list[Unit], graph: Graph) -> tuple[dict[str, tuple[str, ...]],
     for unit in units:
         if unit.tests:
             continue
-        mate = unit.key + TEST_SUFFIX
-        if mate in out:
-            out[unit.key].add(mate)
+        # Its whole test unit, or every part of a split one (MS-67).
+        out[unit.key].update(mates(unit.key, out))
 
     return (
         {k: tuple(sorted(v)) for k, v in out.items()},
@@ -649,7 +686,8 @@ def _edges(units: list[Unit], graph: Graph) -> tuple[dict[str, tuple[str, ...]],
     )
 
 
-def project(manifest: Manifest, graph: Graph, lineage: bool = True) -> Projection:
+def project(manifest: Manifest, graph: Graph, lineage: bool = True,
+            whole: frozenset = frozenset()) -> Projection:
     """Compute the work units of a project.
 
     Deterministic and side-effect free. An empty module map yields no units
@@ -661,7 +699,7 @@ def project(manifest: Manifest, graph: Graph, lineage: bool = True) -> Projectio
     record predates lineage keys; the caller reads which from that record.
     """
     entry_modules, entry_slice, stale = _invert(manifest, graph)
-    units = _build(entry_modules, entry_slice, graph, lineage)
+    units = _build(entry_modules, entry_slice, graph, lineage, whole)
     edges, dangling = _edges(units, graph)
 
     unimplemented = tuple(

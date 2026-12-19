@@ -977,7 +977,7 @@ def _contract_inputs(store: ProjectStore, project: str) -> dict[str, tuple] | No
         return None
     retired = _retired_map(graph)
     out: dict[str, tuple] = {}
-    for unit in units.project(manifest, graph, _lineage(store, project)).units:
+    for unit in _project(store, project, manifest, graph, _lineage(store, project)).units:
         members = tuple(graph.get(i) for i in unit.entries)
         text = " ".join(f"{e.title} {e.purpose} {e.body}" for e in members if e is not None)
         cited = {m.group(0) for m in bodies.ID_RE.finditer(text) if not bodies.quoted(m)}
@@ -1017,6 +1017,8 @@ def _contracts(store: ProjectStore, project: str, shipped, keys=None,
             continue  # gone from the projection: Ship withdraws it, not edits
         if not payload.get("issued"):
             return None
+        if payload.get("parts"):
+            continue  # split since it shipped (MS-67): Ship withdraws it, not edits
         try:
             ticket = render_ticket(payload, repo=repo, existing=done, retired=retired)
         except (ValueError, KeyError):
@@ -2576,8 +2578,61 @@ def _lineage(store: ProjectStore, project: str) -> bool:
 def _projection(store: ProjectStore, project: str):
     manifest, graph, lineage = (store.load_manifest(project), store.load_graph(project),
                                 _lineage(store, project))
-    return _per_graph(graph, ("projection", manifest.to_json(), lineage),
-                      lambda: units.project(manifest, graph, lineage))
+    whole = _whole(store, project, manifest, graph, lineage)
+    return _per_graph(graph, ("projection", manifest.to_json(), lineage, whole),
+                      lambda: units.project(manifest, graph, lineage, whole))
+
+
+def _project(store: ProjectStore, project: str, manifest: Manifest, graph: Graph,
+             lineage: bool) -> units.Projection:
+    """The projection every caller sees: test units split by file over
+    budget, except those `_whole` keeps (MS-67). One door, so a cut and the
+    drift check against it never disagree about the split."""
+    return units.project(manifest, graph, lineage,
+                         _whole(store, project, manifest, graph, lineage))
+
+
+def _whole(store: ProjectStore, project: str, manifest: Manifest, graph: Graph,
+           lineage: bool) -> frozenset:
+    """Item 8 (Andrey 12-19): a test unit already on GitHub under its whole
+    key keeps it until its contract moves; only then does it re-emit split.
+    A record older than V5 cannot say whether it moved, so it stays whole."""
+    path = store.emissions_path(project)
+    try:
+        stat = path.stat()
+        stamp_ = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return frozenset()
+
+    def compute() -> frozenset:
+        try:
+            live, _ = emitting.standing(path, manifest.repo or "")
+        except emitting.EmissionError:
+            return frozenset()
+        shipped = frozenset(k for k in live if units.is_test_key(k) and not units.part_of(k))
+        if not shipped:
+            return shipped
+        whole_p = units.project(manifest, graph, lineage, shipped)
+        over = [u for u in whole_p.units
+                if u.key in shipped and units._chars(graph, u.entries) > units.SPLIT_BUDGET]
+        moved: set[str] = set()
+        if over:
+            renamed = {} if lineage else _renamed(graph)
+            by_key, unit_of = whole_p.by_key(), whole_p.unit_of()
+            for u in over:
+                recorded = str(live[u.key].get("contract") or "")
+                if not recorded.startswith(("5:", "6:")):
+                    continue
+                try:
+                    body = render_ticket(_work_unit(graph, manifest, whole_p, renamed, by_key,
+                                                    unit_of, project, u.key)).body
+                except (ServiceError, ValueError, KeyError):
+                    continue
+                if emitting._contract_moved(recorded, "", body):
+                    moved.add(u.key)
+        return shipped - moved
+
+    return _per_graph(graph, ("whole", manifest.to_json(), lineage, stamp_), compute)
 
 
 def _marks(graph: Graph) -> dict[str, int]:
@@ -2654,7 +2709,7 @@ def cut_units(
             "unassigned": unassigned,
         }
 
-    projection = units.project(manifest, graph, _lineage(store, project))
+    projection = _project(store, project, manifest, graph, _lineage(store, project))
     path = store.units_path(project)
     previous = units.current_cut(path)
     record = units.append_cut(path, projection, now_fn, body.get("note", ""),
@@ -2805,7 +2860,7 @@ def _work_units(store: ProjectStore, project: str, gated: bool = False) -> Calla
             "gates": gates,
         }
     lineage = _lineage(store, project)
-    projection = units.project(manifest, graph, lineage)
+    projection = _project(store, project, manifest, graph, lineage)
     # A lineage key is never renamed, so nothing has an old key to name.
     renamed = {} if lineage else _renamed(graph)
     by_key = projection.by_key()
@@ -2826,6 +2881,13 @@ def _work_unit(graph, manifest, projection, renamed, by_key, unit_of,
     # entry at all. Half of all units are test units.
     if entry in by_key:
         key = entry
+    elif units.is_test_key(entry) and not units.part_of(entry) and (
+            parts := [k for k in by_key if units.is_test_key(k)
+                      and units.anchor_of(k) == units.anchor_of(entry)]):
+        # MS-67: a test unit split by file. The old key names its parts.
+        return {"project": project, "issued": True, "key": entry, "parts": sorted(parts),
+                "reason": f"{entry} is split by test file into {', '.join(sorted(parts))}; "
+                          "read each part"}
     else:
         try:
             identifier = parse(entry)
@@ -3270,7 +3332,7 @@ def emit_tickets(
 
     graph = store.load_graph(project)
     lineage = _lineage(store, project)
-    live = units.project(manifest, graph, lineage)
+    live = _project(store, project, manifest, graph, lineage)
     drift = units.drift(cut, live)
     if drift["changed"] or drift["edges_changed"]:
         return {
@@ -3647,7 +3709,7 @@ def auto_ship_conditions(store: ProjectStore, project: str, busy: bool = False) 
     delegation = manifest.delegation or {}
     token = bool(os.environ.get(TOKEN_ENV, "").strip())
     lineage = _lineage(store, project)
-    live = units.project(manifest, graph, lineage)
+    live = _project(store, project, manifest, graph, lineage)
     try:
         standing, _ = emitting.standing(store.emissions_path(project), manifest.repo or "")
         history = [e for e in emitting.read_emissions(store.emissions_path(project))
