@@ -655,6 +655,69 @@ def submit_amendment(
         )
 
 
+def reaffirm(
+    store: ProjectStore,
+    inbox: Inbox,
+    project: str,
+    body: dict,
+    events: Lifecycle | None = None,
+    now_fn: Callable[[], float] = time.time,
+    issues: IssueLog | None = None,
+    actor: str = "unknown",
+) -> dict:
+    """MS-38 (C-Q5, D4): write each stranded entry again -- same body,
+    title, purpose, slice and epoch -- with every retired parent or
+    dependency moved to its live head (`onto` picks one when an id has two
+    successors). The body is identical, so the replacement preserves and
+    the cascade stops there. One transaction through the amendment path:
+    normal gates, caps skipped, nothing cited."""
+    ids = body.get("entries")
+    if not isinstance(ids, list) or not ids:
+        raise ServiceError("'entries' must be a non-empty list of stranded entry ids")
+    onto = body.get("onto")
+    graph = store.load_graph(project)
+    manifest = store.load_manifest(project)
+    stranded = _change_state(graph)["stranded"]
+    contested = graph.contested()
+    olds = []
+    for raw in ids:
+        ident = _parse_ids([raw], "entries")[0]
+        if str(ident) not in stranded:
+            raise ServiceError(f"{ident} is not stranded -- nothing to reaffirm; it is live and sound")
+        olds.append(graph.get(ident))
+
+    def head(x: Identifier) -> str:
+        if graph.superseded_by(x) is None:
+            return str(x)
+        twins = contested.get(x)
+        if twins and len(twins) > 1:
+            if onto and onto in {str(t) for t in twins}:
+                return str(onto)
+            raise ServiceError(
+                f"{x} has two successors ({', '.join(map(str, twins))}) -- pass 'onto' naming one")
+        return str(live_successor(graph, x))
+
+    items = [{"layer": o.id.layer, "title": o.display_title, "body": o.body, "purpose": o.purpose,
+              "derives_from": [head(p) for p in o.derives_from],
+              "depends_on": [head(d) for d in o.depends_on],
+              "supersedes": str(o.id)} for o in olds]
+    owners = {manifest.slice_of(o.id) for o in olds if o.id.layer != TEST}
+    request = {"entries": items, **({"slice": owners.pop()} if len(owners) == 1 and None not in owners else {})}
+    for key in ("idempotency_key", "actor"):
+        if key in body:
+            request[key] = body[key]
+    with store.lock:
+        result = _idempotent(
+            store, project, "reaffirm", request,
+            lambda: _submit_amendment(store, inbox, project, request, events, now_fn, issues,
+                                      actor, reaffirm_rules=[o.rules for o in olds]),
+            keep=lambda r: bool(r.get("admitted")))
+    if result.get("admitted") and events is not None:
+        events.record(lc.REAFFIRM, project, now_fn, refs=result["created"],
+                      reaffirmed=[str(o.id) for o in olds], actor=actor)
+    return result
+
+
 def _check_cascade(parent: Identifier, staged: list[Entry], existing: list[Entry]) -> None:
     """MS-37 (D3, item 7): citing an entry is accepted only for its cascade.
     The id must be retired; each staged entry either supersedes a direct
@@ -965,6 +1028,7 @@ def _submit_amendment(
     now_fn: Callable[[], float] = time.time,
     issues: IssueLog | None = None,
     actor: str = "unknown",
+    reaffirm_rules: list[int] | None = None,
 ) -> dict:
     """Record a batch of derived entries -- the result of an agent
     propagating a change downward.
@@ -1003,12 +1067,17 @@ def _submit_amendment(
     # MS-37 (D3): a cascade cites the retired parent itself; checked once
     # the staged entries are known.
     cascade = parse(cited) if _is_identifier(cited) else None
-    if cited.startswith("iss-"):
+    if reaffirm_rules is not None:  # MS-38: cites nothing (D3)
+        cascade = None
+    elif cited.startswith("iss-"):
         issue = _require_live_issue(issues, project, cited)
     elif cascade is None:
         message = _require_message(inbox, body)
-    cite_id = str(cascade) if cascade is not None else (issue.id if issue else message.id)
-    request_type = "cascade" if cascade is not None else ("issue" if issue else message.type)
+    if reaffirm_rules is not None:
+        cite_id, request_type = "reaffirm", "reaffirm"
+    else:
+        cite_id = str(cascade) if cascade is not None else (issue.id if issue else message.id)
+        request_type = "cascade" if cascade is not None else ("issue" if issue else message.type)
     raw_closes = body.get("closes_issue")
     closes = raw_closes is True
     if closes and not issue:
@@ -1090,6 +1159,8 @@ def _submit_amendment(
         # checked (grandfathered, E-Q13).
         refusals, soft = bodies.cap_check(
             layer, str(item["title"]), str(item.get("body") or ""), str(item.get("purpose") or ""))
+        if reaffirm_rules is not None:  # MS-38: a copy keeps its epoch; caps do not apply
+            refusals, soft = [], []
         if refusals:
             raise ServiceError(f"entries[{position}]: " + "; ".join(refusals))
         soft_caps.append(soft)
@@ -1128,7 +1199,7 @@ def _submit_amendment(
                     else None
                 ),
                 claimed_preserving=item.get("preserves_interface") is True,
-                rules=RULES_EPOCH,
+                rules=reaffirm_rules[position] if reaffirm_rules is not None else RULES_EPOCH,
             )
         )
         if item.get("preserves_interface") is True and not item.get("supersedes"):
@@ -1399,7 +1470,7 @@ def _submit_amendment(
         store.allocate(project, entry.id.layer)
     repointed = store.append(project, staged, slice_name=slice_name)
     created = [str(e.id) for e in sorted(staged, key=lambda e: sort_key(e.id))]
-    if cascade is None:  # a cascade cites an entry: no request or issue to mark
+    if issue is not None or message is not None:  # a cascade or reaffirm marks no request
         (issues if issue else inbox).record_produced(cite_id, created)
     # Sent on the last amendment of a fix, never implied by the first: a fix
     # propagates down in further amendments citing the same issue, and a
