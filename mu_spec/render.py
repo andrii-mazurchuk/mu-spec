@@ -37,7 +37,7 @@ from mu_spec import body as bodies
 from mu_spec.identifiers import (
     LEGACY_SEPARATOR, SEPARATOR, InvalidIdentifier, parse as parse_id,
 )
-from mu_spec.units import TEST_SUFFIX, anchor_of, is_test_key
+from mu_spec.units import TEST_SUFFIX, anchor_of, is_test_key, part_of
 
 # GitHub allows 256. A title is a line in a list, not a manifest, and a unit
 # writing nine files does not earn nine paths in it.
@@ -394,6 +394,12 @@ def _render(payload, repo, cut_seq, extra_labels, batch, existing=frozenset(), r
         chain = list(payload.get("lineage") or ()) or [anchor_of(key), anchor]
         out.append(f"> Unit `{key}`, live entry `{anchor}`. Lineage: "
                    + " → ".join(f"`{i}`" for i in chain) + ".")
+
+    if part_of(key):
+        # MS-67 (D25): one test file's share of a split test unit.
+        out.append(f"> Part {part_of(key)} of the scenarios for `{anchor_of(key)}`, split by "
+                   "test file: " + ", ".join(f"`{e.get('id')}`" for e in payload.get("entries") or ())
+                   + ".")
 
     rewritten: dict[tuple[str, str, str], None] = {}
 

@@ -416,3 +416,111 @@ def test_cut_refused_with_unassigned_s(tmp_path):
     assert gate["ok"] is False and gate["unassigned"] == ["S-02"]
     store.set_module("m", "search/second.py", ["S-02"])
     assert cut_units(store, "m", {})["cut"] is True
+
+
+# -- MS-67: test-issue split -----------------------------------------------------
+
+
+def _tests_graph(size: int) -> tuple:
+    spec = Entry(id=parse("S-01"), derives_from=(ARCH,), title="S-01")
+    tests = [Entry(id=parse(f"T-0{n}"), derives_from=(parse("S-01"),), title=f"T-0{n}",
+                   body="x" * size) for n in (1, 2, 3)]
+    manifest = _manifest({"s.py": "S-01", "tests/test_a.py": "T-01 T-02",
+                          "tests/test_b.py": "T-03"})
+    return manifest, _graph(spec, *tests)
+
+
+def test_split_over_budget_by_file():
+    """S-Q9/D25: over ~12k characters of test contract, a test unit splits by
+    test file, deterministically, into S-n-T1, T2...; each lists its T ids."""
+    manifest, graph = _tests_graph(5_000)
+    by = {u.key: u for u in project(manifest, graph).units}
+    assert sorted(by) == ["S-01", "S-01-T1", "S-01-T2"]
+    assert [str(i) for i in by["S-01-T1"].entries] == ["T-01", "T-02"]
+    assert by["S-01-T1"].modules == ("tests/test_a.py",)
+    assert [str(i) for i in by["S-01-T2"].entries] == ["T-03"]
+    assert all(by[k].tests and str(by[k].anchor) == "S-01" for k in ("S-01-T1", "S-01-T2"))
+
+    small_manifest, small = _tests_graph(1_000)
+    assert sorted(u.key for u in project(small_manifest, small).units) == ["S-01", "S-01-T"]
+
+
+def test_impl_blocked_by_all_parts():
+    manifest, graph = _tests_graph(5_000)
+    assert project(manifest, graph).edges["S-01"] == ("S-01-T1", "S-01-T2")
+
+
+def test_a_shipped_whole_test_key_stays_whole():
+    """Item 8 (12-19): a test unit already on GitHub keeps its key until its
+    contract moves -- the caller passes those keys in `whole`."""
+    manifest, graph = _tests_graph(5_000)
+    keys = sorted(u.key for u in project(manifest, graph, whole=frozenset({"S-01-T"})).units)
+    assert keys == ["S-01", "S-01-T"]
+
+
+def _split_store(tmp_path):
+    from mu_spec.storage import ProjectStore
+
+    store = ProjectStore(tmp_path / "projects")
+    store.create_project("m")
+    manifest, graph = _tests_graph(5_000)
+    m = store.load_manifest("m")
+    m.slices["core"] = Slice(name="core")
+    store.save_manifest("m", m)
+    entries = list(graph.entries())
+    store.append("m", [e for e in entries if e.id.layer != "T"], slice_name="core")
+    store.append("m", [e for e in entries if e.id.layer == "T"], slice_name=None)
+    for path, ids in manifest.modules.items():
+        store.set_module("m", path, [str(i) for i in ids])
+    return store
+
+
+def test_old_test_key_resolves_to_parts(tmp_path):
+    from mu_spec import service
+
+    store = _split_store(tmp_path)
+    # gated: this fixture graph has no I/B above its A, which the gate would
+    # refuse; soundness is not what this pins.
+    fetch = service._work_units(store, "m", gated=True)
+    reply = fetch("S-01-T")
+    assert reply.get("parts") == ["S-01-T1", "S-01-T2"], reply
+    part = fetch("S-01-T2")
+    assert [e["id"] for e in part["entries"]] == ["T-03"]
+
+
+def test_a_shipped_key_splits_only_once_its_contract_moves(tmp_path):
+    """Item 8: shipped whole and unmoved -> stays S-01-T; a V6 record that no
+    longer matches -> split; a pre-V5 record cannot tell -> stays whole."""
+    import json
+
+    from mu_spec import service
+
+    store = _split_store(tmp_path)
+    store.set_repo("m", "o/r")
+
+    def shipped(contract):
+        store.emissions_path("m").write_text(json.dumps({
+            "seq": 1, "at": 1.0, "cut_seq": 1, "repo": "o/r", "wired": [],
+            "issues": {"S-01-T": {"id": 1, "number": 1, "contract": contract}}}) + "\n",
+            encoding="utf-8")
+        return sorted(u.key for u in service._projection(store, "m").units)
+
+    whole = service._whole(store, "m", store.load_manifest("m"), store.load_graph("m"), True)
+    assert whole == frozenset()  # nothing shipped yet
+    assert shipped("6:not-this-contract") == ["S-01", "S-01-T1", "S-01-T2"]
+    assert shipped("4:old") == ["S-01", "S-01-T"]
+    from mu_spec.emit import contract_of
+    from mu_spec.render import render
+    unsplit = service.units.project(store.load_manifest("m"), store.load_graph("m"), True,
+                                    frozenset({"S-01-T"}))
+    payload = service._work_unit(store.load_graph("m"), store.load_manifest("m"), unsplit, {},
+                                 unsplit.by_key(), unsplit.unit_of(), "m", "S-01-T")
+    assert shipped(contract_of(render(payload).body)) == ["S-01", "S-01-T"]
+
+
+def test_part_keys_are_test_keys():
+    from mu_spec.units import anchor_of, canonical_key, is_test_key, part_of
+
+    assert is_test_key("S-01-T2") and anchor_of("S-01-T2") == "S-01"
+    assert part_of("S-01-T2") == "2" and part_of("S-01-T") == "" and part_of("S-01") == ""
+    assert canonical_key("S-01-T12") == "S-01-T12" and canonical_key("S·01:T") == "S-01-T"

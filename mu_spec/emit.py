@@ -49,6 +49,7 @@ from mu_spec.identifiers import ALL_LAYERS, LEGACY_SEPARATOR, SEPARATOR, SEPARAT
 from mu_spec.identifiers import InvalidIdentifier, parse as parse_id, sort_key
 from mu_spec.storage import JOURNAL_FILE, memo, stamp
 from mu_spec.units import TEST_SUFFIX, anchor_of, canonical_key, is_test_key
+from mu_spec.units import mates as test_mates
 
 
 # Every line in the log carries a kind. An emission omits it, because the
@@ -758,7 +759,7 @@ def merge_orders(edges: dict, issues: dict[str, dict], open_now) -> dict[str, tu
     out: dict[str, list[str]] = {}
     for test in sorted(k for k in follow if is_test_key(k)):
         seen: set[str] = set()
-        stack = [test[: -len(TEST_SUFFIX)]]
+        stack = [anchor_of(test)]
         while stack:
             for blocker in edges.get(stack.pop(), ()) or ():
                 if blocker not in seen:
@@ -1125,7 +1126,7 @@ def shipped_horizon(order, edges: dict, live, uses: "dict | None" = None) -> set
     if not live:
         return set()
     missing = [k for k in order if k not in live]
-    mates = [k for k in missing if not is_test_key(k) and k + TEST_SUFFIX in live]
+    mates = [k for k in missing if not is_test_key(k) and test_mates(k, live)]
     mates += [u for t, owners in sorted((uses or {}).items()) if t in live
               for u in owners if u in missing and u not in mates]
     allowed, stack = set(mates), [k for k in order if k in live] + mates
@@ -1143,9 +1144,8 @@ def shipped_horizon(order, edges: dict, live, uses: "dict | None" = None) -> set
         if leaf in waited or leaf in out:
             continue
         group = {leaf}
-        mate = leaf + TEST_SUFFIX
-        if not is_test_key(leaf) and mate in missing and waited.get(mate) == {leaf}:
-            group.add(mate)
+        if not is_test_key(leaf):
+            group.update(m for m in test_mates(leaf, missing) if waited.get(m) == {leaf})
         if all(b in live or b in out or b in group
                for m in group for b in edges.get(m, ()) or ()):
             out |= group
@@ -1712,7 +1712,8 @@ def emit(
             # ponytail: in-press signal only; a press that dies between the two
             # follow-ups loses the second. Persist a marker if that bites.
             retest = next((f["number"] for f in follow_ups
-                           if not is_test_key(key) and f["key"] == key + TEST_SUFFIX), None)
+                           if not is_test_key(key) and f["key"] in test_mates(key, [f["key"]])),
+                          None)
             unchanged = ticket.fingerprint == live[key].get("fingerprint")
             if unchanged and retest is None:
                 skipped.append({"key": key, "number": live[key].get("number"),
