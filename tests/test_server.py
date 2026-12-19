@@ -3830,6 +3830,18 @@ def test_agent_manifest_under_budget():
     assert len(json.dumps(floor)) <= 25_000
 
 
+def test_prompts_mention_every_agent_tool():
+    """MS-82 (E-Q2): an agent reading the default and reference tiers meets
+    every tool on its floor by name -- a tool nobody is told about is unused."""
+    from mu_spec.server import AGENT_FLOOR, read_prompt
+
+    prompts_dir = Path(__file__).resolve().parent.parent / "prompts"
+    text = read_prompt(prompts_dir, "default") + read_prompt(prompts_dir, "reference")
+    missing = [t for t in AGENT_FLOOR if f"`{t}`" not in text]
+    assert not missing, missing
+    assert text.index("get_context") < text.index("get_spine") if "get_spine" in text else True
+
+
 def test_no_description_names_dropped_kind():
     """A description naming a kind the gates no longer compute (MS-41/42) or
     a retired request type sends an agent after something that is gone."""
