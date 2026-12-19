@@ -4241,20 +4241,24 @@ def unit_metrics(
     now_fn: Callable[[], float] = time.time,
     warm: Callable | None = None,
 ) -> dict[str, Any]:
-    """The `/stats` payload: already-processed numbers, no text, no per-item
-    detail.
+    """The `/stats` payload (MS-70): one already-processed row per project,
+    plus the unit's size on disk. No text, no per-entry detail.
 
-    An analytical unit reads this to decide whether the pipeline is healthy
-    without knowing anything about how this one works. So everything here is
-    an aggregate across projects, and the two that matter most are computed
-    rather than left for the reader to derive: mean change locality, and
-    where corrections entered.
-
-    Counts only, because the node polls this and its proxy gives up at 5s:
-    the gate run and the wave schedule live at `unit_structure` (11-10).
+    No gate runs inline and nothing calls GitHub: the node polls this and its
+    proxy gives up at 5s. Gates warm off the request path; the wave schedule
+    lives at `unit_structure` (11-10).
     """
     all_issues = issues.list()
-    now = now_fn()
+    return {
+        "state_bytes": store.state_bytes(),
+        "projects": project_rows(store, all_issues, now_fn(), warm),
+        "open_issues": sum(1 for i in all_issues if i.status == OPEN),
+    }
+
+
+def project_rows(store: ProjectStore, all_issues, now: float,
+                 warm: Callable | None = None) -> dict[str, dict]:
+    """Per project: state, open issues, open work units, size (MS-70/74)."""
     rows: dict[str, dict] = {}
     for project in store.list_projects():
         manifest = store.load_manifest(project)
@@ -4308,11 +4312,7 @@ def unit_metrics(
             "bytes": files["bytes"],
             "live_chars": sum(len(e.body) for e in live),
         }
-    return {
-        "state_bytes": store.state_bytes(),
-        "projects": rows,
-        "open_issues": sum(1 for i in all_issues if i.status == OPEN),
-    }
+    return rows
 
 
 def unit_structure(store: ProjectStore) -> dict[str, Any]:

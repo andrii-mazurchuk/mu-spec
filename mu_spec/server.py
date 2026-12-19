@@ -1112,10 +1112,14 @@ def _tools() -> list[dict[str, Any]]:
         ),
         tool(
             "list_projects",
-            "Every project this unit holds.",
+            "Every project this unit holds. `rows=true` adds `rows`: per "
+            "project its state (drafting / ready / implementing / implemented; "
+            "`checking` until soundness is known), open issues and the oldest's "
+            "age, open work units (from GitHub when `checked_at` is set), size "
+            "and last write -- the /stats row.",
             "GET",
             "/projects",
-            {},
+            {"rows": {"type": "boolean"}},
         ),
         tool(
             "get_emission",
@@ -2044,7 +2048,12 @@ def _handle(
             return 200, MARKDOWN, text
 
         if name == "list_projects":
-            return 200, JSON, json.dumps({"projects": store.list_projects()})
+            out: dict = {"projects": store.list_projects()}
+            if str(query.get("rows", "")).lower() in ("1", "true", "yes"):
+                # MS-74 (D23): opt-in until MS-83 (item 1).
+                out["rows"] = service.project_rows(
+                    store, (issues or IssueLog(store.issues_path())).list(), now_fn(), warm)
+            return 200, JSON, json.dumps(out)
 
         if name == "post_inbox":
             return 201, JSON, json.dumps(service.post_to_inbox(inbox, body, now_fn, events))
