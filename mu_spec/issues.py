@@ -291,6 +291,16 @@ class IssueLog:
             return closed
         raise IssueError(f"unknown issue {issue_id!r}")
 
+    def retarget(self, issue_id: str, target: str, target_slice: str | None) -> Issue:
+        """Append the issue against a new target. The old target stays on the
+        earlier lines: the log is the history."""
+        issue = self.get(issue_id)
+        if issue is None:
+            raise IssueError(f"unknown issue {issue_id!r}")
+        moved = dataclasses.replace(issue, target=target, target_slice=target_slice)
+        self._append(moved)
+        return moved
+
     def record_produced(self, issue_id: str, produced: list[str]) -> None:
         """Append what an amendment citing this issue created, without
         closing it -- the fix and its propagation downward are usually

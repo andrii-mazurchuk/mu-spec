@@ -48,6 +48,8 @@ SLICING = "slicing"
 CLASSIFICATION = "classification"
 ISSUE_RAISED = "issue_raised"
 ISSUE_CLOSED = "issue_closed"
+# MS-55: an issue moved from a retired target to its lineage's live head.
+ISSUE_RETARGETED = "issue_retargeted"
 PLAN = "plan"
 AUDIT = "audit"
 # A person decided the corpus was finished and cut it into work units.
@@ -87,6 +89,7 @@ KINDS = (
     CLASSIFICATION,
     ISSUE_RAISED,
     ISSUE_CLOSED,
+    ISSUE_RETARGETED,
     PLAN,
     AUDIT,
     WORK_UNITS,

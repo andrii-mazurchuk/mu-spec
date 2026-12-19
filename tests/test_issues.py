@@ -539,6 +539,50 @@ def test_issue_on_retired_target_shows_successor(tmp_path):
     assert "successor" in heads["S-01"]
 
 
+# -- MS-55: retarget_issue -----------------------------------------------------
+
+
+def _supersede_b01(store, prompts, call):
+    call(store, prompts, "POST", "/projects/m/issues",
+         {"target": "B-01", "kind": "semantic", "claim": "ranking"})
+    _, out = call(store, prompts, "POST", "/projects/m/amendments", {
+        "in_response_to": "iss-0001",
+        "entries": [{"layer": "B", "title": "search by keyword, ranked",
+                     "derives_from": ["I-01"], "supersedes": "B-01"}]})
+    return out["created"][0]
+
+
+def test_retarget_moves_to_live_head(tmp_path):
+    """D13: no target param -- it moves only to the live head of the old
+    target's lineage. The old target stays in the issue's history."""
+    from mu_spec import lifecycle as lc
+    from mu_spec.lifecycle import Lifecycle
+
+    store, prompts, _, call = _served(tmp_path)
+    _supersede_b01(store, prompts, call)
+    call(store, prompts, "POST", "/projects/m/issues",
+         {"target": "B-01", "kind": "additive", "claim": "also"})
+    _, listed = call(store, prompts, "GET", "/projects/m/issues")
+    head = {i["id"]: i for i in listed["issues"]}["iss-0002"]["successor"]
+
+    status, out = call(store, prompts, "POST", "/projects/m/issues/iss-0002/retarget", {})
+    assert status == 200, out
+    assert (out["target"], out["target_live"], out["retargeted_from"]) == (head, True, "B-01")
+    lines = [json.loads(l) for l in (store.issues_path()).read_text(encoding="utf-8").split("\n") if l]
+    assert [l["target"] for l in lines if l["id"] == "iss-0002"] == ["B-01", head]
+    (event,) = Lifecycle(store.events_path()).list(kind=lc.ISSUE_RETARGETED)
+    assert event.refs == ("iss-0002", "B-01", head)
+
+
+def test_retarget_live_target_refused(tmp_path):
+    store, prompts, _, call = _served(tmp_path)
+    call(store, prompts, "POST", "/projects/m/issues",
+         {"target": "S-01", "kind": "additive", "claim": "x"})
+    status, out = call(store, prompts, "POST", "/projects/m/issues/iss-0001/retarget", {})
+    assert status == 400
+    assert "live" in out["error"]
+
+
 # -- MS-52: raised_while -------------------------------------------------------
 
 

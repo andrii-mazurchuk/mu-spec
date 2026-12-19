@@ -2119,6 +2119,52 @@ def _raise_issue(
     }
 
 
+def retarget_issue(
+    store: ProjectStore,
+    issues: IssueLog,
+    project: str,
+    issue_id: str,
+    now_fn: Callable[[], float],
+    events: Lifecycle | None = None,
+    actor: str = "unknown",
+) -> dict:
+    """Move an issue off a retired target onto the live head of that
+    target's lineage (D13). There is no target parameter: anywhere else
+    would be a new issue, not this one."""
+    issue = issues.get(issue_id)
+    if issue is None or issue.project != project:
+        raise ServiceError(f"{issue_id} is not an issue of project {project!r}")
+    if issue.status not in LIVE_ISSUE:
+        raise ServiceError(f"{issue_id} is {issue.status}; only a live issue moves")
+    try:
+        old = parse(issue.target)
+    except InvalidIdentifier as exc:
+        raise ServiceError(f"{issue_id}: target {exc}") from exc
+    graph = store.load_graph(project)
+    if old in graph:
+        raise ServiceError(f"{old} is live -- the issue already targets it; nothing to move")
+    if graph.superseded_by(old) is None:
+        raise ServiceError(f"{old} is not in this project's graph -- there is no lineage to follow")
+    contested = graph.contested()
+    step, seen = old, set()
+    while step is not None and step not in seen:
+        seen.add(step)
+        if len(contested.get(step, ())) > 1:
+            raise ServiceError(
+                f"{step} has two successors ({', '.join(map(str, contested[step]))}); "
+                "the lineage has no single head -- close this issue and raise "
+                "one against the right entry")
+        step = graph.superseded_by(step)
+    head = live_successor(graph, old)
+    moved = issues.retarget(issue_id, str(head),
+                            store.load_manifest(project).slice_of(head))
+    if events is not None:
+        events.record(lc.ISSUE_RETARGETED, project, now_fn,
+                      refs=[issue_id, str(old), str(head)],
+                      target_slice=moved.target_slice, actor=actor)
+    return {**_with_target_state(moved.to_json(), graph), "retargeted_from": str(old)}
+
+
 def _with_target_state(row: dict, graph: Graph) -> dict:
     """Is the issue's target still live, and if not, where did its lineage
     go (IM-Q2 B). Computed on read, report-only: nothing auto-closes."""
