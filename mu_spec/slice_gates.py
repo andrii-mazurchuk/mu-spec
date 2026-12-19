@@ -211,15 +211,15 @@ def module_gates(
                 f"{', '.join(map(str, members))} ({name})"
                 for name, members in sorted(owners.items())
             )
-            for members in owners.values():
-                for i in members:
-                    findings.append(Finding(
-                        SPLIT_OWNERSHIP, i,
-                        f"{path} is implemented from {len(owners)} slices: {who}. "
-                        "A file has one owning slice -- split it so each slice "
-                        "declares its own module, or move the entries into one "
-                        "slice",
-                    ))
+            # MS-43 (G-Q3): one finding per file, on its first entry.
+            first = min((i for members in owners.values() for i in members), key=sort_key)
+            findings.append(Finding(
+                SPLIT_OWNERSHIP, first,
+                f"{path} is implemented from {len(owners)} slices: {who}. "
+                "A file has one owning slice -- split it so each slice "
+                "declares its own module, or move the entries into one "
+                "slice",
+            ))
 
     for entry in graph.entries():
         if entry.id.layer != SPEC:
