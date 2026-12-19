@@ -1524,8 +1524,10 @@ def emit(
                  "linked": False} if lineage else {})
         found = [i for i in (ours or {}).get(key, ())
                  if int(i["number"]) not in (of, int((tree.get("root") or {}).get("number") or 0))]
+        old_id = live[key].get("id")
         if found:
-            issues[key] = {**_adopt(found[0], pickup), "follow_up_of": of, **tree}
+            issues[key] = {**_adopt(found[0], pickup), "follow_up_of": of,
+                           "follow_up_of_id": old_id, "batch": batch, **tree}
             adopted.append({"key": key, "number": found[0]["number"],
                             "url": found[0].get("url", ""), "follow_up": True})
             return
@@ -1544,7 +1546,8 @@ def emit(
         check_labels(key, issue, ticket.labels)
         issues[key] = {"id": issue.id, "number": issue.number, "url": issue.url,
                        "fingerprint": ticket.fingerprint, "contract": contract_of(ticket.body),
-                       "batch": batch, "labels": list(ticket.labels), "follow_up_of": of,
+                       "batch": batch, "written": batch, "labels": list(ticket.labels),
+                       "follow_up_of": of, "follow_up_of_id": old_id,
                        **({"retest": retests[key]} if key in retests else {}), **tree}
         follow_ups.append({"key": key, "title": title, "number": issue.number,
                            "url": issue.url, "follow_up_of": of,
@@ -1607,7 +1610,12 @@ def emit(
             return
         issues[key] = {**mine, "fingerprint": ticket.fingerprint,
                        "contract": contract_of(ticket.body),
-                       "batch": batch, "labels": list(ticket.labels)}
+                       "batch": batch, "labels": list(ticket.labels),
+                       # MS-64b: the press its CONTRACT last changed; a
+                       # context-only edit (a blocker's follow-up re-rendered
+                       # its machine block) is not taking in a new meaning.
+                       **({"written": batch}
+                          if contract_of(ticket.body) != mine.get("contract") else {})}
         if says and not add and not strip:
             skipped.append({"key": key, "number": mine["number"], "url": mine.get("url", ""),
                             "reason": f"#{mine['number']} already says this; not written"})
@@ -1772,7 +1780,7 @@ def emit(
             # this unit put there -- a project label renamed since is still ours.
             issues[key] = {"id": issue.id, "number": issue.number, "url": issue.url,
                            "fingerprint": ticket.fingerprint, "contract": contract_of(ticket.body),
-                           "batch": batch, "labels": list(ticket.labels)}
+                           "batch": batch, "written": batch, "labels": list(ticket.labels)}
             created.append({"key": key, "title": ticket.title, "number": issue.number,
                             "url": issue.url, "labels": list(ticket.labels)})
             tick("creating")
@@ -1855,12 +1863,33 @@ def emit(
             for blocked in order if blocked in issues
             for blocker in wiring.get(blocked, ()) or ()
         }
+        def blocker_id(blocked: str, blocker: str) -> int:
+            """Which of the blocker's issues `blocked` waits on. Ruling 12-19
+            (S-Q5): a follow-up holds up only a dependent whose own text was
+            written at or after it -- one that took in the new meaning. Any
+            other keeps the original issue, merged or claimed. A record from
+            before the old id was kept falls back to the follow-up."""
+            b, d = issues[blocker], issues.get(blocked) or {}
+            if blocker in (merging.get(blocked) or ()):
+                return int(b["id"])  # a merge order (M31) orders follow-ups themselves
+            old = b.get("follow_up_of_id")
+            written = d.get("written", d.get("batch"))
+            if old and written is not None and int(written) < int(b.get("batch") or 0):
+                return int(old)
+            return int(b["id"])
+
         # A follow-up is a new issue under an old key: every order touching that
-        # key is declared again, against the new number.
+        # key is declared again, against the new number -- unless the dependent
+        # stays on the original (blocker_id).
         renewed = {f["key"] for f in follow_ups}
+
+        def redeclare(pair: str) -> bool:
+            blocked, _, blocker = pair.partition("<-")
+            return blocked in renewed or (
+                blocker in renewed and blocker_id(blocked, blocker) == int(issues[blocker]["id"]))
+
         now_wired = {p for p in wired_before
-                     if all(k in issues for k in p.split("<-"))
-                     and not renewed.intersection(p.split("<-"))}
+                     if all(k in issues for k in p.split("<-")) and not redeclare(p)}
         def touches(blocked: str, blocker: str) -> bool:
             return only is None or only in (blocked, blocker)
 
@@ -1886,7 +1915,7 @@ def emit(
                 except GitHubError:
                     continue
                 synced.add(blocked)
-                want = {int(issues[b]["id"]) for b in wiring.get(blocked, ()) or () if b in issues}
+                want = {blocker_id(blocked, b) for b in wiring.get(blocked, ()) or () if b in issues}
                 have = {int(x["id"]) for x in native}
                 for link in native:
                     if int(link["id"]) in want or not any(
@@ -1901,7 +1930,7 @@ def emit(
                     removed.append({"blocked": blocked, "blocker": f"#{link.get('number')}"})
                 now_wired = {p for p in now_wired if p.partition("<-")[0] != blocked}
                 now_wired.update(_pair(blocked, b) for b in wiring.get(blocked, ()) or ()
-                                 if b in issues and int(issues[b]["id"]) in have)
+                                 if b in issues and blocker_id(blocked, b) in have)
         for blocked in order:
             if blocked not in issues or blocked in frozen:
                 continue
@@ -1918,8 +1947,9 @@ def emit(
                                               "could not be declared"})
                     tick("wiring")
                     continue
+                target = blocker_id(blocked, blocker)
                 try:
-                    client.add_blocked_by(repo, issues[blocked]["number"], there["id"])
+                    client.add_blocked_by(repo, issues[blocked]["number"], target)
                 except GitHubError as exc:
                     # GitHub refuses a link it already holds; that is the
                     # order being in place, which is what was asked for.
@@ -1931,7 +1961,7 @@ def emit(
                 now_wired.add(pair)
                 wired.append({"blocked": blocked, "blocker": blocker,
                               "blocked_number": issues[blocked]["number"],
-                              "blocker_id": there["id"]})
+                              "blocker_id": target})
                 tick("wiring")
         # Removal walks the edges as they were BEFORE this press: a blocker
         # withdrawn just now is gone from `issues`, and its edge is exactly the

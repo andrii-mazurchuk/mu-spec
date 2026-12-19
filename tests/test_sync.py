@@ -274,7 +274,9 @@ def test_a_dependent_waits_on_the_follow_up_not_the_merged_issue(tmp_path):
     gh = Tracker()
     ship(tmp_path, gh)
     gh.issues[2].update(state="closed", state_reason="completed")       # S-01
-    result = ship(tmp_path, gh, bodies={"S-01": "a changed contract"})
+    # S-02 restated with the change (ruling 12-19: only then does it wait).
+    result = ship(tmp_path, gh, bodies={"S-01": "a changed contract",
+                                        "S-02": "restated for it"})
     [follow] = result["follow_ups"]
     assert ("wire", 3, follow["number"]) in gh.calls, "S-02 now blocked by the follow-up"
 
@@ -1691,6 +1693,36 @@ def test_claimed_issue_with_context_only_change_is_left_alone(tmp_path):
     assert result["follow_ups"] == []
     assert ("edit", 3) not in gh.calls
     assert "team:x" not in gh.issues[3]["labels"]
+
+
+# -- MS-64b: a follow-up re-blocks only dependents whose text moved -------------
+
+
+def _merged_then_moved(tmp_path, gh, bodies):
+    ship(tmp_path, gh)
+    gh.issues[2].update(state="closed", state_reason="completed")  # S-01 merged
+    return ship(tmp_path, gh, bodies=bodies)
+
+
+def test_follow_up_leaves_an_unchanged_dependent_on_the_merged_issue(tmp_path):
+    """Ruling 12-19: S-02 never took in S-01's new meaning (its text did not
+    move), so it is not held up by S-01's follow-up -- it keeps #2, merged."""
+    gh = Tracker()
+    result = _merged_then_moved(tmp_path, gh, {"S-01": "the contract, grown"})
+    (fu,) = result["follow_ups"]
+    assert fu["key"] == "S-01" and fu["number"] == 4
+    assert gh.issues[3]["blocked_by"] == {2}
+    again = ship(tmp_path, gh, bodies={"S-01": "the contract, grown"})
+    assert gh.issues[3]["blocked_by"] == {2} and again["wired"] == [] and again["removed"] == []
+
+
+def test_follow_up_reblocks_only_stranded(tmp_path):
+    """S-02 was restated with the change (its text moved in the same press):
+    it waits for S-01's follow-up, not the merged original."""
+    gh = Tracker()
+    _merged_then_moved(tmp_path, gh, {"S-01": "the contract, grown",
+                                      "S-02": "the contract, restated"})
+    assert gh.issues[3]["blocked_by"] == {4}
 
 
 # -- MS-61: resume after a dead press -------------------------------------------
