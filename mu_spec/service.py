@@ -779,6 +779,9 @@ class _ReadOnly:
     def record_produced(self, *_args) -> None:
         pass
 
+    def list(self, *args, **kwargs):
+        return self._inner.list(*args, **kwargs) if self._inner is not None else []
+
 
 def preview_amendment(
     store: ProjectStore,
@@ -1348,6 +1351,7 @@ def _submit_amendment(
     after_manifest = store.load_manifest(project)
     retired = [str(e.supersedes) for e in staged if e.supersedes is not None]
     hints = _amendment_hints(store, issues, project, staged, after)
+    radius = after.blast_radius([e.supersedes for e in staged if e.supersedes is not None])
     if events is not None:
         events.record(
             lc.DERIVATION,
@@ -1395,11 +1399,19 @@ def _submit_amendment(
         "stale_references": [
             {"id": str(f.id), "detail": f.detail} for f in stale
         ],
-        "blast_radius": [
-            str(i)
-            for i in after.blast_radius(
-                [e.supersedes for e in staged if e.supersedes is not None]
-            )
+        "blast_radius": [str(i) for i in radius],
+        # MS-35 (C-Q10): the direct dependents this strands, and the cone
+        # below as counts per layer -- enough to judge the cascade's cost.
+        "would_strand": [
+            {"id": str(f.id), "title": after.get(f.id).display_title if after.get(f.id) else ""}
+            for f in stale
+        ],
+        "cone": {name: n for name, n in (
+            (LAYER_NAMES[layer], sum(1 for i in radius if i.layer == layer)) for layer in ALL_LAYERS) if n},
+        # IM-Q2 A, D12: open issues on what this retires -- close or retarget.
+        "open_issues_on_superseded": [
+            i.header() for i in (issues.list(project=project, status=OPEN) if issues is not None else [])
+            if i.target in {str(e.supersedes) for e in staged if e.supersedes is not None}
         ],
         # M14. Modules moved onto the successor in the same write; the two
         # lists below were left as written and are the caller's to judge.
