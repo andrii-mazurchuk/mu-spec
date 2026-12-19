@@ -46,6 +46,56 @@ GIT_SHA_ENV = "HOLONIC_GIT_SHA"
 _CHECKOUT = Path(__file__).resolve().parent.parent
 
 
+class Counters:
+    """MS-72 (R-Q10, ST): per tool, in RAM -- calls, reply bytes, p90 ms over
+    the last WINDOW calls. A restart zeroes it; mu-logs (MS-73) keeps history."""
+
+    WINDOW = 200
+
+    def __init__(self) -> None:
+        import collections
+        import threading
+
+        self._lock = threading.Lock()
+        self._rows: dict[str, dict] = {}
+        self._ms: dict[str, "collections.deque[float]"] = collections.defaultdict(
+            lambda: collections.deque(maxlen=self.WINDOW))
+        self.log_dropped = 0
+
+    def record(self, tool: str, reply_bytes: int, ms: float) -> None:
+        with self._lock:
+            row = self._rows.setdefault(tool, {"calls": 0, "reply_bytes": 0})
+            row["calls"] += 1
+            row["reply_bytes"] += reply_bytes
+            self._ms[tool].append(ms)
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            out = {}
+            for tool, row in sorted(self._rows.items()):
+                times = sorted(self._ms[tool])
+                out[tool] = {**row, "p90_ms": round(times[int(0.9 * (len(times) - 1))], 1)}
+            return out
+
+
+_COUNTERS = Counters()  # ponytail: one per process; inject `counters` in tests
+_TOOL_PATHS: list = []
+
+
+def _tool_of(method: str, raw_path: str) -> str:
+    """The manifest tool a request is, matched on method + path template;
+    the route name when no tool declares it (/stats, /health...)."""
+    if not _TOOL_PATHS:
+        for t in _tools():
+            pattern = re.sub(r"\\\{\w+\\\}", r"[^/]+", re.escape(t["path"].strip("/")))
+            _TOOL_PATHS.append((t["method"], re.compile(rf"^/?{pattern}/?$"), t["name"]))
+    path = urlparse(raw_path).path
+    for m, pattern, name in _TOOL_PATHS:
+        if m == method and pattern.match(path.strip("/")):
+            return name
+    return _route_of(method, raw_path)[0] or "unrouted"
+
+
 def _background(fn) -> None:
     """MS-70: /stats warms a project's gate cache off the request path."""
     import threading
@@ -1704,7 +1754,27 @@ def _short(reply: dict, body: dict | None) -> dict:
     return {k: reply[k] for k in ("id", "status", "round", "holds") if k in reply}
 
 
-def handle(
+def handle(method: str, raw_path: str, *args, counters: "Counters | None" = None,
+           **kwargs) -> tuple[int, str, str]:
+    """Resolve one request (see `_handle_logged`), counted per tool (MS-72).
+    `caller`/`actor` on a read is accepted and never checked (D26)."""
+    counters = counters if counters is not None else _COUNTERS
+    started = time.perf_counter()
+    out = _handle_logged(method, raw_path, *args, **kwargs)
+    if method == "GET" and urlparse(raw_path).path.rstrip("/") == "/stats" and out[0] == 200:
+        reply = json.loads(out[2])
+        reply["metrics"]["tool_calls"] = counters.snapshot()
+        reply["metrics"]["log_dropped"] = counters.log_dropped
+        out = (out[0], out[1], json.dumps(reply))
+    try:
+        counters.record(_tool_of(method, raw_path), len(out[2].encode("utf-8")),
+                        (time.perf_counter() - started) * 1000)
+    except Exception:  # noqa: BLE001 -- counting never breaks a request
+        pass
+    return out
+
+
+def _handle_logged(
     method: str,
     raw_path: str,
     store: ProjectStore,

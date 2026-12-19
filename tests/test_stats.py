@@ -188,3 +188,32 @@ def test_stats_never_calls_github(tmp_path, monkeypatch):
     monkeypatch.setattr(github.GitHub, "_request", boom)
     monkeypatch.setattr(github.GitHub, "__init__", boom)
     assert _state(store)["state"] == "implementing"
+
+
+# -- MS-72: tool-call counters ---------------------------------------------------
+
+
+def test_counters_per_tool(tmp_path):
+    """R-Q10/ST: per tool, in RAM -- calls, reply bytes, p90 latency -- so
+    whoever reads /stats sees which reads are heavy without a log query."""
+    from mu_spec.server import Counters
+
+    store = _project_in(tmp_path, "c")
+    counters = Counters()
+    for _ in range(3):
+        handle("GET", "/projects/m/entries/S-01", store, store.root(), counters=counters)
+    handle("GET", "/projects/m/spine", store, store.root(), counters=counters)
+    _, _, raw = handle("GET", "/stats", store, store.root(), counters=counters)
+    calls = json.loads(raw)["metrics"]["tool_calls"]
+    assert calls["get_entry"]["calls"] == 3 and calls["get_spine"]["calls"] == 1
+    assert calls["get_entry"]["reply_bytes"] > 0 and calls["get_entry"]["p90_ms"] >= 0
+    assert json.loads(raw)["metrics"]["log_dropped"] == 0
+
+
+def test_read_accepts_actor_and_caller(tmp_path):
+    """D26: every read takes `caller` or `actor` -- recorded, never checked."""
+    store = _project_in(tmp_path, "a")
+    plain = handle("GET", "/projects/m/entries/S-01", store, store.root())
+    for q in ("caller=spec-author", "actor=x", "caller=a&actor=b"):
+        tagged = handle("GET", f"/projects/m/entries/S-01?{q}", store, store.root())
+        assert tagged == plain, q
