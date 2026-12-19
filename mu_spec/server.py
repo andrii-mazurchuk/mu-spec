@@ -503,7 +503,10 @@ def _tools() -> list[dict[str, Any]]:
             "may go to any of the four; an escalated one only to resolved "
             "or rejected; a deferred one to resolved, rejected, or open "
             "(the reopen); resolved and rejected are final. `note` is what "
-            "the person reading an escalation has to go on.",
+            "the person reading an escalation has to go on. Resolving an "
+            "issue whose target was superseded replies `lineage_ok`: whether "
+            "`produced` holds an entry in the target's successor chain "
+            "(reported, never refused).",
             "POST",
             "/projects/{project}/issues/{iid}/close",
             {"project": s, "iid": s,
@@ -2003,7 +2006,7 @@ def _handle(
                 JSON,
                 json.dumps(
                     service.close_issue(
-                        issues, params["iid"], body, now_fn, actor, events
+                        issues, params["iid"], body, now_fn, actor, events, store
                     )
                 ),
             )
