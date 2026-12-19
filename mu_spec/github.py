@@ -271,6 +271,8 @@ class GitHub:
             # against its own text when the record predates contract
             # fingerprints.
             "body": str(raw.get("body") or ""),
+            # MS-62: with the body, whether an edit would change anything.
+            "title": str(raw.get("title") or ""),
         }
 
     def open_issues(self, repo: str) -> list[dict]:
