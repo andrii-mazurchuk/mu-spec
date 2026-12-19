@@ -98,6 +98,9 @@ SECTIONS_EPOCH = 4
 # only (D27): the body cites names, the id lives in depends_on.
 NAMES_EPOCH = 5
 IMPORTS_ID = "imports_id"
+# MS-31: from this epoch a depends_on edge into a retired entry is
+# `stranded` (via depends_on) rather than `bad_dependency`.
+STRAND_EPOCH = 6
 INTERFACE_NONE = "Interface: none"
 # Two entries supersede the same id. Refused at write time, reported after.
 TWO_SUCCESSORS = "two_successors"
@@ -342,6 +345,7 @@ def bad_dependencies(graph: Graph) -> list[Finding]:
                     "nothing from another, and an outbound edge is what "
                     "would let a test unit sit inside a cycle"
                 )
+        retired: list[str] = []
         for target in entry.depends_on:
             if target == entry.id:
                 problems.append(f"{target} depends on itself")
@@ -352,13 +356,20 @@ def bad_dependencies(graph: Graph) -> list[Finding]:
                     "derives_from where the orphan gate can see it"
                 )
             elif graph.superseded_by(target) is not None:
-                problems.append(
+                retired.append(
                     f"{target} is superseded by {graph.superseded_by(target)}"
                 )
             elif target not in graph:
                 problems.append(f"{target} does not exist")
-        if problems:
-            findings.append(Finding(BAD_DEPENDENCY, entry.id, "; ".join(problems)))
+        # MS-31: when retirement is the whole story, a new entry is stranded
+        # (via depends_on), as orphans() says for derives_from. An entry
+        # written before the rule keeps `bad_dependency`, which drivers
+        # already dispatch on (item 10). Both block.
+        if retired and not problems and entry.rules >= STRAND_EPOCH:
+            findings.append(Finding(
+                STRANDED, entry.id, "; ".join(f"{r} (via depends_on)" for r in retired)))
+        elif problems or retired:
+            findings.append(Finding(BAD_DEPENDENCY, entry.id, "; ".join(problems + retired)))
     return findings
 
 
