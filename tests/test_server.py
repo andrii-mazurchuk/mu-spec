@@ -3815,3 +3815,27 @@ def test_list_filter_keeps_six(store, prompts):
     for kind in TYPES:
         _, listed = call(store, prompts, "GET", f"/inbox?type={kind}")
         assert [m["type"] for m in listed["messages"]] == [kind], kind
+
+
+# -- MS-81: descriptions and the manifest budget --------------------------------
+
+
+def test_agent_manifest_under_budget():
+    """D24: the tools a spec agent loads fit in 25k characters. Every char
+    of a description is context in every session that loads it."""
+    from mu_spec.server import AGENT_FLOOR, _tools
+
+    floor = [t for t in _tools() if t["name"] in AGENT_FLOOR]
+    assert {t["name"] for t in floor} == set(AGENT_FLOOR)
+    assert len(json.dumps(floor)) <= 25_000
+
+
+def test_no_description_names_dropped_kind():
+    """A description naming a kind the gates no longer compute (MS-41/42) or
+    a retired request type sends an agent after something that is gone."""
+    from mu_spec.gates import DROPPED_KINDS
+    from mu_spec.server import _tools
+
+    for t in _tools():
+        for word in (*DROPPED_KINDS, "`verification` request"):
+            assert word not in t["description"], (t["name"], word)

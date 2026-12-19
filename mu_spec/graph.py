@@ -254,7 +254,8 @@ class Graph:
     def spine(self) -> list[dict]:
         """Identifier, one-line title, and every edge -- nothing else.
 
-        Roughly fifteen tokens an entry. This is what gets loaded
+        Roughly fifty tokens an entry (measured; the old "fifteen" was
+        optimistic). This is what gets loaded
         unconditionally, with bodies pulled by identifier only once the agent
         knows from the spine which ones it actually needs. A spine carrying
         bodies would defeat the entire scheme.
