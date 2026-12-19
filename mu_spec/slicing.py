@@ -28,6 +28,7 @@ badly may still be the right cut; the numbers are for arguing with.
 
 from __future__ import annotations
 
+from mu_spec.gates import remedy
 from mu_spec.graph import Graph
 from mu_spec.identifiers import (
     BEHAVIOUR,
@@ -192,7 +193,7 @@ def score(manifest: Manifest, graph: Graph, proposal: dict) -> dict:
     return {
         "legal": not findings,
         "slice_findings": [
-            {"kind": f.kind, "slice": f.slice, "detail": f.detail}
+            {"kind": f.kind, "slice": f.slice, "detail": f.detail, "remedy": remedy(f.kind, f.detail)}
             for f in findings
         ],
         **metrics,

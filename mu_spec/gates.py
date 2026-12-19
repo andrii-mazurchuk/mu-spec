@@ -764,3 +764,44 @@ def admission_gates(graph: Graph) -> list[Finding]:
         + unknown_members(graph)
     )
     return sorted(findings, key=lambda f: (sort_key(f.id), f.kind))
+
+
+# MS-40 (G-Q2): what to do about each kind when its detail does not already
+# say. Slice kinds are spelled out: slice_gates imports this module.
+_REMEDIES = {
+    ORPHAN: "derive it from a live entry exactly one layer up",
+    UNSERVED: "derive an entry from it one layer down, or retire it",
+    BAD_DEPENDENCY: "point depends_on at a live entry in the same layer",
+    DEPENDENCY_CYCLE: "break the loop: drop one depends_on edge in it",
+    UNTESTED: "write a test entry that derives from it",
+    STRANDED: "re-derive it onto the successor: restate it, or reaffirm it if it still holds",
+    BAD_IMPORT: "depend on the entry that defines each imported name, or drop the name",
+    NO_IMPORTS_LINE: "write `Imports:` as the first line, alone when it imports nothing",
+    MISSING_SECTION: "add the missing labelled section, or fix the malformed label line",
+    IMPORTS_ID: "write the names only; the dependency lives in depends_on",
+    TWO_SUCCESSORS: "keep one successor; restate or reaffirm what hangs from the other onto it",
+    UNLINKED_MENTION: "add the edge, or drop the id from the body",
+    RETIRED_MENTION: "cite the live id (rendered as 'X (was Y)' until restated)",
+    UNDEFINED_NAME: "check the name against the code fences of its dependencies",
+    UNKNOWN_MEMBER: "check the member against the class its dependency declares",
+    "overlapping_membership": "keep each entry in exactly one slice",
+    "bad_module_import": "declare the imported module, or depend on the entry it implements",
+    "split_ownership": "give the file one owning slice, or split it",
+    "undeclared_path": "declare the module (declare_module) before naming it",
+    "no_module": "declare the module that implements it (declare_module)",
+    "sweep_collision": "narrow the sweep or rename the sibling's token",
+    "undeclared_test_path": "declare the test module under its test directory",
+}
+ALL_KINDS = tuple(_REMEDIES)
+
+
+def remedy(kind: str, detail: str) -> str:
+    """The remedy a finding names: the successor for a retirement, else the
+    one its detail already states after ' -- ', else the kind's own."""
+    succ = [part.split(" is superseded by ")[1].split(" ")[0]
+            for part in (detail or "").split("; ") if " is superseded by " in part]
+    if succ:
+        return f"re-derive onto {', '.join(dict.fromkeys(succ))}: restate, or reaffirm if it still holds"
+    if " -- " in (detail or ""):
+        return detail.rsplit(" -- ", 1)[1].strip()
+    return _REMEDIES.get(kind, "see the detail")
