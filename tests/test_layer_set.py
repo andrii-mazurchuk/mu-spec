@@ -99,8 +99,8 @@ def test_the_dashboard_columns_are_the_layer_set_plus_modules():
 def test_every_entry_kind_resolves_to_an_owner():
     """iss-0154 against T-94 escalated as unowned because a test takes no
     slice and the router knew only slice membership. Every kind must route to
-    a repair batch, except intent, which is never sliced and whose issues are
-    a question for whoever asked -- by design, and asserted as such."""
+    a repair batch. Intent is never sliced; its issues go to the `intent`
+    batch (IM-Q5), not to `unowned`."""
     entries = _chain()
     sliced = {e.id for e in entries if e.id.layer not in UNSLICED}
     manifest = Manifest(project="m", slices={"core": Slice(name="core", members=sliced)})
@@ -114,11 +114,10 @@ def test_every_entry_kind_resolves_to_an_owner():
 
     routed = {i.target for b in batches for i in b.issues}
     escalated = {e.issue: e.reason for e in escalations}
+    assert escalated == {}
     for e in entries:
-        if e.id.layer == INTENT:
-            assert escalated == {f"iss-{e.id}": UNOWNED}
-        else:
-            assert str(e.id) in routed, f"{e.id.layer_name} has no owner"
+        assert str(e.id) in routed, f"{e.id.layer_name} has no owner"
+    assert [b.slice for b in batches if b.slice == "intent"] == ["intent"]
 
 
 @pytest.mark.parametrize("layer", ALL_LAYERS)

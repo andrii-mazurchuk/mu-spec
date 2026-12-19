@@ -34,17 +34,18 @@ from __future__ import annotations
 import dataclasses
 
 from mu_spec.graph import Graph
-from mu_spec.identifiers import TEST, InvalidIdentifier, parse, sort_key
+from mu_spec.identifiers import INTENT, TEST, InvalidIdentifier, parse, sort_key
 from mu_spec.issues import DEFERRED, MAX_ROUNDS, SEMANTIC, Issue
 from mu_spec.storage import Manifest
 from mu_spec.waves import schedule
 
 ROUND_CAP = "round_cap"
 REACHES_BACK = "reaches_back"
-# The target belongs to no slice, so no session owns it. Intent is never
-# sliced, and an issue raised against intent is an open question for
-# whoever asked -- not a defect any agent is able to repair.
+# The target is unparseable, or a sliceable entry no slice holds, so no
+# session owns it.
 UNOWNED = "unowned"
+# Intent is never sliced; its issues get their own batch (IM-Q5).
+INTENT_BATCH = "intent"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -69,11 +70,15 @@ class Batch:
     rerun: tuple[str, ...]
 
     def to_json(self) -> dict:
+        ats = [i.at for i in self.issues]
         return {
             "slice": self.slice,
             "wave": self.wave,
             "issues": [i.header() for i in self.issues],
             "rerun": list(self.rerun),
+            "raised_at": {"first": min(ats), "last": max(ats)},
+            # Nothing in the batch moves a meaning, so nothing re-runs.
+            "additive_only": all(i.kind != SEMANTIC for i in self.issues),
         }
 
 
@@ -173,6 +178,9 @@ def route(
             )
             continue
 
+        if owned_by is None and _is_intent(issue):
+            routable.append(issue)
+            continue
         if owned_by is None:
             escalations.append(
                 Escalation(
@@ -188,22 +196,32 @@ def route(
 
         routable.append(issue)
 
-    grouped: dict[str | None, list[Issue]] = {}
+    # Keyed (is_intent, slice) so a slice that happens to be named "intent"
+    # never shares a batch with the intent layer's issues.
+    grouped: dict[tuple[bool, str], list[Issue]] = {}
     for issue in routable:
-        grouped.setdefault(owner(issue), []).append(issue)
+        intent = _is_intent(issue)
+        grouped.setdefault((intent, INTENT_BATCH if intent else owner(issue)), []).append(issue)
 
     batches = [
-        Batch(
-            slice=name or "",
-            wave=waves.get(name) if name else None,
+        (intent, Batch(
+            slice=name,
+            wave=None if intent else waves.get(name),
             issues=tuple(members),
             rerun=rerun_scope(
                 graph, [i.target for i in members if i.kind == SEMANTIC]
             ),
-        )
-        for name, members in grouped.items()
+        ))
+        for (intent, name), members in grouped.items()
     ]
-    # Unscheduled slices last: they are in a cycle the gates already refuse,
-    # and there is no wave to order them by.
-    batches.sort(key=lambda b: (b.wave is None, b.wave or 0, b.slice))
-    return batches, escalations
+    # Intent first: everything derives from it. Unscheduled slices last: they
+    # are in a cycle the gates already refuse, with no wave to order them by.
+    batches.sort(key=lambda p: (not p[0], p[1].wave is None, p[1].wave or 0, p[1].slice))
+    return [b for _, b in batches], escalations
+
+
+def _is_intent(issue: Issue) -> bool:
+    try:
+        return parse(issue.target).layer == INTENT
+    except InvalidIdentifier:
+        return False

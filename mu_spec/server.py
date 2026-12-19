@@ -517,10 +517,13 @@ def _tools() -> list[dict[str, Any]]:
             "slice, in dependency order. Run this after every wave, not once "
             "per layer. Each batch carries its re-run scope: the entries that "
             "consumed a meaning one of its issues says has moved, computed at "
-            "entry level, so usually a handful rather than a column. "
-            "`escalations` are the issues that are not repairs -- past the "
-            "two-round cap, or semantically reaching back into a wave that is "
-            "already finished -- and those need a human. This returns the "
+            "entry level, so usually a handful rather than a column; "
+            "`additive_only` true means nothing re-runs; `raised_at` gives "
+            "the first/last issue time. Intent issues come first, in a batch "
+            "named `intent`. `escalations` are the issues that are not "
+            "repairs -- past the two-round cap, semantically reaching back "
+            "into a wave that is already finished, or `unowned` (no slice "
+            "holds the target) -- and those need a human. This returns the "
             "batches as data; running a repair session is the caller's job.",
             "GET",
             "/projects/{project}/reconcile",
