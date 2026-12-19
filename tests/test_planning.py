@@ -225,3 +225,22 @@ def test_an_undeclared_interface_consumer_is_caught_by_the_audit_instead():
     )
     assert result["undeclared"] == ["payouts/ledger.py"]
     assert "missed a dependency" in result["detail"]
+
+
+# -- MS-39: word-level hunks (C-Q3, D1) ----------------------------------------
+
+
+from mu_spec.planning import word_hunks  # noqa: E402
+
+
+def test_word_hunks_minimal():
+    old = "The load run sends 220 sends a second from eleven senders."
+    new = "The load run sends 230 sends a second from twelve senders."
+    assert word_hunks(old, new) == [{"old": "220", "new": "230"},
+                                    {"old": "eleven", "new": "twelve"}]
+    assert word_hunks(old, old) == []
+    assert word_hunks("a b", "a x b") == [{"old": "", "new": "x"}]
+
+
+def test_hunks_over_half_send_old_body():
+    assert word_hunks("one two three four", "five six seven four") is None
