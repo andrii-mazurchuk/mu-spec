@@ -396,6 +396,26 @@ def _tools() -> list[dict[str, Any]]:
             ("project",),
         ),
         tool(
+            "reaffirm",
+            "Stop a cascade where nothing changed for an entry: for each "
+            "listed STRANDED entry (`entries`, ids) whose content still holds "
+            "under its parent's replacement, write it again unchanged -- same "
+            "body, title, purpose, slice and rule epoch -- with every retired "
+            "parent or dependency moved to its live replacement. The body is "
+            "identical, so the new entry preserves and what hung below it "
+            "carries over instead of stranding. If its content no longer "
+            "holds, restate it with submit_amendment instead. One call is one "
+            "transaction (one layer, one slice); normal gates run, caps do "
+            "not. `onto` names the successor to use when a retired id has "
+            "two. Refused for an entry that is not stranded. Send an "
+            "`idempotency_key` to make a retry after a timeout safe.",
+            "POST",
+            "/projects/{project}/reaffirm",
+            {"project": s, "entries": {"type": "array", "items": s}, "onto": s,
+             "idempotency_key": s},
+            ("project", "entries"),
+        ),
+        tool(
             "split_slice",
             "Move part of a slice out into a NEW slice, named by 'into', "
             "carrying the identifiers listed in 'members'. The only "
@@ -1523,6 +1543,7 @@ _ROUTES: list[tuple[str, "re.Pattern[str]", str]] = [
     ("POST", re.compile(r"^/projects$"), "create_project"),
     ("POST", re.compile(rf"^/projects/{_P}/fork$"), "fork_project"),
     ("POST", re.compile(rf"^/projects/{_P}/amendments$"), "amendment"),
+    ("POST", re.compile(rf"^/projects/{_P}/reaffirm$"), "reaffirm"),
     (
         "POST",
         re.compile(rf"^/projects/{_P}/slices/(?P<slice>[A-Za-z0-9_-]+)/split$"),
@@ -1983,6 +2004,10 @@ def _handle(
             # commit would do.
             ok = result["admitted"] or result.get("dry_run")
             return (200 if ok else 409), JSON, json.dumps(result)
+
+        if name == "reaffirm":
+            result = service.reaffirm(store, inbox, project, body, events, now_fn, issues, actor)
+            return (200 if result["admitted"] else 409), JSON, json.dumps(result)
 
         if name == "split_slice":
             result = service.split_slice(

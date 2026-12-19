@@ -74,7 +74,11 @@ AUTO_SHIP = "auto_ship"
 # other trace of where it came from.
 FORKED = "forked"
 
+# MS-38: stranded entries written again unchanged, onto the live heads.
+REAFFIRM = "reaffirm"
+
 KINDS = (
+    REAFFIRM,
     REQUEST,
     DERIVATION,
     CORRECTION,
