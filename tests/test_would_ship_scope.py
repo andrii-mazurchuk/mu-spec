@@ -88,7 +88,8 @@ AMENDMENTS = {
     "t_added": (None, [{"layer": "T", "title": "scenario 01b", "body": "and again",
                           "derives_from": ["S-01"]}]),
     # Two at once.
-    "two": ("core", [S("01", "build it better"), S("02", "build two better")]),
+    # S-02 keeps its Imports line, so its interface is unchanged (MS-30).
+    "two": ("core", [S("01", "build it better"), S("02", "Imports:\n\nbuild two better")]),
 }
 
 

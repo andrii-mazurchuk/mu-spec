@@ -301,6 +301,7 @@ def parse_entries(text: str) -> list[Entry]:
                     else None
                 ),
                 preserves_interface=bool(raw.get("preserves_interface", False)),
+                claimed_preserving=bool(raw.get("claimed_preserving", False)),
                 rules=rules,
             )
         )
@@ -334,6 +335,8 @@ def render_entries(entries: list[Entry]) -> str:
             record["supersedes"] = str(entry.supersedes)
         if entry.preserves_interface:
             record["preserves_interface"] = True
+        if entry.claimed_preserving:
+            record["claimed_preserving"] = True
         if entry.rules > 1:
             record["rules"] = entry.rules
         out.append(json.dumps(record, ensure_ascii=False))
