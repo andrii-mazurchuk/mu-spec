@@ -697,9 +697,28 @@ class ProjectStore:
         identifiers it claims, and a field would be a second statement of
         exactly that.
         """
+        self.set_modules(project, [(path, implements)])
+
+    def set_modules(self, project: str, rows: list[tuple[str, list[str]]]) -> None:
+        """set_module for many paths (MS-57): every row is checked before
+        anything is written, then one manifest write -- a bad row refuses
+        the whole batch."""
+        graph = self.load_graph(project)
+        checked = [(path.strip(), self._check_module(graph, path, implements))
+                   for path, implements in rows]
+        with self.lock:  # or an append's re-pointing could overwrite this
+            manifest = self.load_manifest(project)
+            for path, parsed in checked:
+                if parsed:
+                    manifest.modules[path] = parsed
+                else:
+                    manifest.modules.pop(path, None)
+            self.save_manifest(project, manifest)
+
+    @staticmethod
+    def _check_module(graph, path: str, implements: list[str]) -> set[Identifier]:
         if not isinstance(path, str) or not path.strip():
             raise ValueError("a module path is required")
-        graph = self.load_graph(project)
         parsed: set[Identifier] = set()
         for raw in implements or []:
             try:
@@ -727,14 +746,7 @@ class ProjectStore:
                 "between writing a test and writing the code it judges stops "
                 "being structural"
             )
-
-        with self.lock:  # or an append's re-pointing could overwrite this
-            manifest = self.load_manifest(project)
-            if parsed:
-                manifest.modules[path.strip()] = parsed
-            else:
-                manifest.modules.pop(path.strip(), None)
-            self.save_manifest(project, manifest)
+        return parsed
 
     # -- entry files --------------------------------------------------------
 

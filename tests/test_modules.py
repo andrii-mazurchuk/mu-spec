@@ -99,3 +99,61 @@ def test_a_malformed_backlink_is_refused(tmp_path):
     store = _project(tmp_path)
     with pytest.raises(ValueError):
         store.set_module("m", "search/index.py", ["nonsense"])
+
+
+# -- MS-57: batch declare + closes_issue guard ----------------------------------
+
+
+@pytest.fixture()
+def served(tmp_path):
+    from test_server import _two_columns, call
+
+    store = ProjectStore(tmp_path / "projects")
+    prompts = tmp_path / "prompts"
+    prompts.mkdir()
+    (prompts / "default.md").write_text("x", encoding="utf-8")
+    _two_columns(store, prompts)
+    return lambda method, path, body=None: call(store, prompts, method, path, body)
+
+
+def test_declare_batch_atomic(served):
+    """D11: 390 single calls in 8 runs. One call, one manifest write, and
+    one bad row refuses the whole batch -- nothing half-declared."""
+    status, out = served("POST", "/projects/m/modules", {"modules": [
+        {"path": "search/index.py", "implements": ["S-01"]},
+        {"path": "payouts/run.py", "implements": ["S-02"]}]})
+    assert status == 200, out
+    assert [(m["path"], m["implements"]) for m in out["modules"]] == [
+        ("search/index.py", ["S-01"]), ("payouts/run.py", ["S-02"])]
+
+    status, out = served("POST", "/projects/m/modules", {"modules": [
+        {"path": "search/index.py", "implements": []},
+        {"path": "bad.py", "implements": ["S-99"]}]})
+    assert status == 400
+    _, listed = served("GET", "/projects/m/modules")
+    assert {r["path"] for r in listed["modules"]} == {"search/index.py", "payouts/run.py"}
+
+
+def test_closes_issue_target_in_implements(served):
+    served("POST", "/projects/m/issues", {"target": "S-01", "kind": "additive", "claim": "no file"})
+    status, out = served("POST", "/projects/m/modules", {
+        "modules": [{"path": "search/index.py", "implements": ["S-01"]}],
+        "closes_issue": ["iss-0001"]})
+    assert status == 200, out
+    assert out["closed"] == ["iss-0001"]
+    _, listed = served("GET", "/projects/m/issues")
+    (issue,) = listed["issues"]
+    assert issue["status"] == "resolved"
+    assert "search/index.py" in issue["resolution"]["note"]
+
+
+def test_closes_issue_target_outside_refused(served):
+    served("POST", "/projects/m/issues", {"target": "S-02", "kind": "additive", "claim": "x"})
+    status, out = served("POST", "/projects/m/modules", {
+        "path": "search/index.py", "implements": ["S-01"], "closes_issue": ["iss-0001"]})
+    assert status == 400
+    assert "S-02" in out["error"]
+    _, listed = served("GET", "/projects/m/modules")
+    assert listed["modules"] == []
+    _, issues = served("GET", "/projects/m/issues")
+    assert issues["issues"][0]["status"] == "open"
