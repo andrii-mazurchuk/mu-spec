@@ -655,6 +655,36 @@ def submit_amendment(
         )
 
 
+def _check_cascade(parent: Identifier, staged: list[Entry], existing: list[Entry]) -> None:
+    """MS-37 (D3, item 7): citing an entry is accepted only for its cascade.
+    The id must be retired; each staged entry either supersedes a direct
+    dependent of it (derives_from or depends_on) or, new, derives from or
+    depends on its live successor."""
+    by_id = {e.id: e for e in existing}
+    if parent not in by_id:
+        raise ServiceError(f"in_response_to: {parent} does not exist")
+    successor = {e.supersedes: e.id for e in existing if e.supersedes is not None}
+    if parent not in successor:
+        raise ServiceError(
+            f"in_response_to: {parent} is live -- an entry is cited only as the "
+            "retired parent of a cascade; cite the request or issue instead")
+    head, seen = parent, {parent}
+    while head in successor and successor[head] not in seen:
+        head = successor[head]
+        seen.add(head)
+    for entry in staged:
+        if entry.supersedes is not None:
+            old = by_id.get(entry.supersedes)
+            if old is None or parent not in (*old.derives_from, *old.depends_on):
+                raise ServiceError(
+                    f"in_response_to {parent}: {entry.supersedes} is not a direct "
+                    f"dependent of {parent}, so its restatement is not this cascade")
+        elif head not in (*entry.derives_from, *entry.depends_on):
+            raise ServiceError(
+                f"in_response_to {parent}: a new entry in its cascade builds on "
+                f"its live successor {head}")
+
+
 def _expand_patch(position: int, item: dict, existing: list[Entry]) -> dict:
     """MS-33 (C-Q7, D5): `{supersedes, edits: [{old, new}]}` -> a full entry.
     Each `old` must occur exactly once in the body as it stands after the
@@ -969,13 +999,16 @@ def _submit_amendment(
     """
     cited = str(body.get("in_response_to") or "")
     issue = None
+    message = None
+    # MS-37 (D3): a cascade cites the retired parent itself; checked once
+    # the staged entries are known.
+    cascade = parse(cited) if _is_identifier(cited) else None
     if cited.startswith("iss-"):
         issue = _require_live_issue(issues, project, cited)
-        message = None
-    else:
+    elif cascade is None:
         message = _require_message(inbox, body)
-    cite_id = issue.id if issue else message.id
-    request_type = "issue" if issue else message.type
+    cite_id = str(cascade) if cascade is not None else (issue.id if issue else message.id)
+    request_type = "cascade" if cascade is not None else ("issue" if issue else message.type)
     raw_closes = body.get("closes_issue")
     closes = raw_closes is True
     if closes and not issue:
@@ -1154,7 +1187,10 @@ def _submit_amendment(
             "slice splits"
         )
 
-    already = ((issue or message).resolution or {}).get("produced", [])
+    if cascade is not None:
+        _check_cascade(cascade, staged, existing)
+    already = (((issue or message).resolution or {}).get("produced", [])
+               if (issue or message) is not None else [])
     # "Has this message already produced an entry?" -- asked by PARSING, not
     # by sniffing for the separator. This line used to test `"·" in a`, which
     # silently answered "no, nothing yet" for every message the moment the
@@ -1181,7 +1217,7 @@ def _submit_amendment(
                 f"{layer.layer_name}. Fix the target's layer first, then "
                 "propagate downward citing the same issue"
             )
-    elif is_origination:
+    elif is_origination and message is not None:
         spec_type = TYPES[message.type]
         if not spec_type.originates_at:
             raise ServiceError(
@@ -1363,7 +1399,8 @@ def _submit_amendment(
         store.allocate(project, entry.id.layer)
     repointed = store.append(project, staged, slice_name=slice_name)
     created = [str(e.id) for e in sorted(staged, key=lambda e: sort_key(e.id))]
-    (issues if issue else inbox).record_produced(cite_id, created)
+    if cascade is None:  # a cascade cites an entry: no request or issue to mark
+        (issues if issue else inbox).record_produced(cite_id, created)
     # Sent on the last amendment of a fix, never implied by the first: a fix
     # propagates down in further amendments citing the same issue, and a
     # closed issue can no longer be cited (11-15).
