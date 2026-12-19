@@ -2108,6 +2108,15 @@ def test_every_declared_prompt_tier_ships_a_file():
     assert not missing, f"declared but not shipped: {missing}"
 
 
+def test_analytics_tier_is_served():
+    """MS-75 (R-Q11): deep analysis of mu-spec's tool calls happens in the log
+    unit; this tier says how to aggregate them there."""
+    from mu_spec.server import read_prompt
+
+    text = read_prompt(Path(__file__).resolve().parent.parent / "prompts", "analytics")
+    assert text and "tool_call" in text and "/aggregate" in text
+
+
 # -- intra-amendment references ---------------------------------------------
 #
 # Identifiers are allocated at commit time, so a session writing a block of
