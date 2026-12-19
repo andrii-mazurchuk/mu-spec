@@ -7,7 +7,7 @@ reparsed the same logs, 9.4s for DARK through the node (11-22).
 from __future__ import annotations
 
 from mu_spec import service
-from test_server import call, post, seed, prompts, store  # noqa: F401  (fixtures)
+from test_server import call, legacy, post, seed, prompts, store  # noqa: F401  (fixtures)
 
 
 def test_an_unchanged_project_hands_back_the_same_graph(store, prompts):
@@ -44,7 +44,7 @@ def test_the_shared_logs_see_every_write(store, prompts):
              {"target": "S-01", "kind": "additive", "claim": f"finding {n}"})
         _, listed = call(store, prompts, "GET", "/projects/m/issues")
         assert len(listed["issues"]) == n + 1
-    post(store, prompts, "comment", "a note", targets=["S-01"])
+    legacy(store, prompts, "comment", "a note", targets=["S-01"])
     _, inbox = call(store, prompts, "GET", "/inbox?project=m")
     assert "a note" in str(inbox)
     _, events = call(store, prompts, "GET", "/projects/m/events?kind=issue_raised")

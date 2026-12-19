@@ -110,6 +110,14 @@ def request(kind: str, title: str, project=None, **kw) -> str:
     return payload["message_id"]
 
 
+def raise_issue(project: str, target: str, kind: str, claim: str) -> str:
+    """Something wrong with, or asked of, an existing entry: filed against it."""
+    status, payload = call("POST", f"/projects/{project}/issues",
+                           {"target": target, "kind": kind, "claim": claim})
+    print(f"  raise_issue({target}, {kind}) -> {status} {payload['id']}")
+    return payload["id"]
+
+
 def amend(project: str, mid: str, entries: list[dict], slice_name=None) -> dict:
     body = {"in_response_to": mid, "entries": entries}
     if slice_name:
@@ -368,13 +376,8 @@ def main(argv=None) -> int:
 
     # ---------------------------------------------------------------- 5
     step("5.", "RETRIEVE THE FINAL LAYER — the coding agent's bounded context")
-    request(
-        "comment",
-        "Is an inverted index overkill before we have 10k sellers?",
-        project=P,
-        targets=["A-01"],
-        origin="andrey",
-    )
+    raise_issue(P, "A-01", "additive",
+                "Is an inverted index overkill before we have 10k sellers?")
     status, wp = call("GET", f"/projects/{P}/slice-context?slice=discovery")
     show("status", status)
     show("issued", wp["issued"])
@@ -632,7 +635,7 @@ def main(argv=None) -> int:
     print("    writing it.")
     print()
 
-    tests = request("verification", "say how search can fail", project=P)
+    tests = raise_issue(P, "S-01", "additive", "say how search can fail")
     amend(
         P,
         tests,
@@ -703,7 +706,7 @@ def main(argv=None) -> int:
     step("7.", "CHANGE — a correction, and how deep it is allowed to reach")
     print("  The buyer says ranking is wrong. First: what happens if someone")
     print("  tries to fix it by editing the spec directly?\n")
-    fix = request("correction", "search ranking is wrong", project=P, origin="andrey")
+    fix = raise_issue(P, "B-01", "semantic", "search ranking is wrong")
     amend(
         P,
         fix,
@@ -721,10 +724,9 @@ def main(argv=None) -> int:
     print("  architecture still say the old thing is how artifacts start")
     print("  lying. The defect has to be classified upward first.\n")
 
-    fix2 = request("correction", "search ranking is wrong", project=P, origin="andrey")
     result = amend(
         P,
-        fix2,
+        fix,
         [
             {
                 "layer": "B",

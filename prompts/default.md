@@ -15,18 +15,20 @@ decides how deep the change may reach:
 
 - `initiate` — start a project from a raw idea
 - `feature` — something the product does not do yet
-- `correction` — something is wrong
-- `verification` — say how an existing contract can be caught failing
-- `comment` — an observation attached to part of the design; changes nothing
-- `question` — needs an answer, not a change
 
 `targets` is optional and usually omitted. You are not expected to know how
 the design is laid out — that is generally why you are asking.
 
+Something wrong with an existing entry, a question about it, or a request
+for scenarios that would catch it failing is not a request: file it with
+`raise_issue(project, target=<entry>, kind, claim)` against that entry.
+(`correction`, `verification`, `comment` and `question` requests already
+stored still load and filter; new ones are refused.)
+
 There is deliberately no way to edit the spec directly. Fixing something low
 while the layers above still say the old thing is how the artifacts start
-lying, so a correction has to enter at intent or behaviour and be carried
-down from there.
+lying, so a correction has to enter at the layer it is filed against and be
+carried down from there.
 
 ## Asking it a question
 

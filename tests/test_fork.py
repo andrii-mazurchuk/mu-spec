@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from mu_spec.storage import ProjectStore
-from test_server import call, comply, post, seed
+from test_server import call, comply, legacy, post, seed
 
 
 @pytest.fixture()
@@ -122,7 +122,7 @@ def test_a_fork_can_be_forked(store, prompts):
 
 def test_a_fork_needs_an_initiate_request(store, prompts):
     seed(store, prompts)
-    _, msg = post(store, prompts, "correction", "not this", project="m")
+    _, msg = legacy(store, prompts, "correction", "not this", project="m")
     status, _ = fork(store, prompts, mid=msg["message_id"])
     assert status == 400
     assert "m-run1" not in store.list_projects()
@@ -150,8 +150,8 @@ def test_a_fork_name_must_be_a_routable_project_name(store, prompts, name):
 def test_a_review_shows_only_its_own_projects_comments(store, prompts):
     seed(store, prompts)
     fork(store, prompts)
-    post(store, prompts, "comment", "said on the source", project="m", targets=["A-01"])
-    post(store, prompts, "comment", "said on the fork", project="m-run1", targets=["A-01"])
+    legacy(store, prompts, "comment", "said on the source", project="m", targets=["A-01"])
+    legacy(store, prompts, "comment", "said on the fork", project="m-run1", targets=["A-01"])
     _, on_fork = call(store, prompts, "GET", "/projects/m-run1/review?layer=A")
     _, on_source = call(store, prompts, "GET", "/projects/m/review?layer=A")
     assert [c["title"] for c in on_fork["entries"][0]["comments"]] == ["said on the fork"]

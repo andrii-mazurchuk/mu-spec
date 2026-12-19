@@ -144,8 +144,9 @@ def test_an_unknown_or_foreign_issue_is_refused(store, prompts, project):
 def test_the_inbox_path_is_unchanged(store, prompts, project):
     """A correction still may not enter below behaviour, and its produced
     list lands on the message, not on any issue."""
-    _, msg = call(store, prompts, "POST", "/inbox",
-                  {"type": "correction", "title": "wrong", "project": "m"})
+    from test_server import legacy  # a stored correction; new posts are refused (MS-50)
+
+    _, msg = legacy(store, prompts, "correction", "wrong")
     status, out = amend(store, prompts, msg["message_id"],
                         [{"layer": "A", "title": "a ledger", "derives_from": ["B-01"]}],
                         slice="s")
