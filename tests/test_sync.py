@@ -201,10 +201,12 @@ def test_an_edit_stamps_the_new_batch(tmp_path):
 
 
 def test_a_picked_up_issue_is_never_edited_only_reported(tmp_path):
+    """A context-only change (labels) to a claimed issue: never edited,
+    reported. A moved contract gets a follow-up instead (Q6, 12-19)."""
     gh = Tracker()
     ship(tmp_path, gh)
     gh.issues[3]["labels"].append("cto:admitted")
-    result = ship(tmp_path, gh, bodies={"S-02": "changed"})
+    result = ship(tmp_path, gh, labels=("team:x",))
     assert ("edit", 3) not in gh.calls
     assert [t["key"] for t in result["touched"]] == ["S-02"]
     assert "cto:admitted" in result["touched"][0]["reason"]
@@ -216,12 +218,12 @@ def test_a_touched_issue_is_reported_again_until_released(tmp_path):
     gh = Tracker()
     ship(tmp_path, gh)
     gh.issues[3]["labels"].append("cto:admitted")
-    ship(tmp_path, gh, bodies={"S-02": "changed"})
-    again = ship(tmp_path, gh, bodies={"S-02": "changed"})
+    ship(tmp_path, gh, labels=("team:x",))
+    again = ship(tmp_path, gh, labels=("team:x",))
     assert [t["key"] for t in again["touched"]] == ["S-02"]
     gh.issues[3]["labels"].remove("cto:admitted")
-    released = ship(tmp_path, gh, bodies={"S-02": "changed"})
-    assert [e["key"] for e in released["edited"]] == ["S-02"]
+    released = ship(tmp_path, gh, labels=("team:x",))
+    assert "S-02" in [e["key"] for e in released["edited"]]
 
 
 def test_an_issue_somebody_closed_is_settled_not_reported(tmp_path):
@@ -483,11 +485,14 @@ def test_without_a_pickup_label_nothing_is_edited(tmp_path):
 
 
 def test_an_admission_inside_the_gap_is_reported_never_silent(tmp_path):
+    """Since MS-63 the hold's re-read catches it before the edit: the text is
+    never written, and the moved contract becomes a follow-up."""
     gh = Tracker()
     ship(tmp_path, gh)
     gh.admit_after_read.add(3)
     result = ship(tmp_path, gh, bodies={"S-02": "changed"})
-    assert [r["key"] for r in result["raced"]] == ["S-02"]
+    assert [f["key"] for f in result["follow_ups"]] == ["S-02"]
+    assert "changed" not in gh.issues[3]["body"]
     assert "cto:admitted" in gh.issues[3]["labels"], "the edit never erases it"
 
 
@@ -1618,6 +1623,74 @@ def test_changed_issue_still_edited(tmp_path):
     gh.calls.clear()
     ship(tmp_path, gh, bodies={"S-02": "the contract, revised"})
     assert gh.writes() == [("edit", 3)]
+
+
+# -- MS-63: hold before edit ----------------------------------------------------
+
+HOLD = "mu-spec:editing"
+
+
+def _ops_on(tmp_path, number):
+    """The journaled writes aimed at one issue, in order."""
+    return [(r["op"], r.get("labels")) for r in _journal(tmp_path)
+            if r["phase"] == "before" and r.get("number") == number]
+
+
+def test_hold_added_and_removed_around_edit(tmp_path):
+    """S-Q10: an open, unclaimed issue is held while its text changes, so no
+    agent claims it mid-edit or with the old text."""
+    gh = Tracker()
+    ship(tmp_path, gh)
+    ship(tmp_path, gh, bodies={"S-02": "the contract, revised"})
+    assert _ops_on(tmp_path, 3)[-3:] == [
+        ("add_labels", [HOLD]), ("update_issue", None), ("remove_label", HOLD)]
+    assert HOLD not in gh.issues[3]["labels"]
+    assert "revised" in gh.issues[3]["body"]
+
+
+def test_pickup_during_hold_backs_off(tmp_path):
+    """The consumer labelled it between our first read and our hold. The
+    re-read under the hold sees it: no edit, the hold comes off, and the
+    moved contract becomes a follow-up."""
+    gh = Tracker()
+    ship(tmp_path, gh)
+    gh.admit_after_read.add(3)  # admitted right after the first read
+    result = ship(tmp_path, gh, bodies={"S-02": "the contract, revised"})
+    assert ("edit", 3) not in gh.calls
+    assert "revised" not in gh.issues[3]["body"]
+    assert HOLD not in gh.issues[3]["labels"]
+    assert [(f["key"], f["follow_up_of"]) for f in result["follow_ups"]] == [("S-02", 3)]
+
+
+def test_foreign_label_never_stripped(tmp_path):
+    gh = Tracker()
+    ship(tmp_path, gh)
+    gh.issues[3]["labels"].append("team:theirs")
+    ship(tmp_path, gh, bodies={"S-02": "the contract, revised"})
+    assert "team:theirs" in gh.issues[3]["labels"]
+    assert HOLD not in gh.issues[3]["labels"]
+
+
+def test_claimed_issue_whose_contract_moved_gets_a_follow_up(tmp_path):
+    """Q6 (ruling 12-19): claimed is treated like closed -- never edited, a
+    follow-up instead. Before, it was only reported `touched` every press."""
+    gh = Tracker()
+    ship(tmp_path, gh)
+    gh.issues[3]["labels"].append("cto:admitted")
+    result = ship(tmp_path, gh, bodies={"S-02": "the contract, revised"})
+    assert ("edit", 3) not in gh.calls
+    assert [(f["key"], f["follow_up_of"]) for f in result["follow_ups"]] == [("S-02", 3)]
+    assert result["touched"] == []
+
+
+def test_claimed_issue_with_context_only_change_is_left_alone(tmp_path):
+    gh = Tracker()
+    ship(tmp_path, gh)
+    gh.issues[3]["labels"].append("cto:admitted")
+    result = ship(tmp_path, gh, labels=("team:x",))  # labels moved, contract did not
+    assert result["follow_ups"] == []
+    assert ("edit", 3) not in gh.calls
+    assert "team:x" not in gh.issues[3]["labels"]
 
 
 # -- MS-60: the write-ahead journal ---------------------------------------------

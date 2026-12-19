@@ -229,6 +229,8 @@ def keyed_by_lineage(path: Path) -> bool:
     return all(e.lineage for e in read_emissions(path))
 
 
+# S-Q10/D31: on an issue while Ship rewrites it; the consumer skips held issues.
+HOLD_LABEL = f"{LABEL_NAMESPACE}:editing"
 # Every method that changes the tracker. Reads pass through unjournaled.
 JOURNALED_WRITES = frozenset({
     "create_issue", "update_issue", "close_issue", "add_labels", "remove_label",
@@ -1430,9 +1432,47 @@ def emit(
             raced.append({"key": key, "number": issues[key]["number"],
                           "reason": f"{what} while it was being picked up"})
 
+    def follow_up(key: str, ticket) -> None:
+        """Open (or adopt) a follow-up to the unit's current issue: the shape
+        for a contract that moved under work somebody finished or holds."""
+        of = int(live[key]["number"])
+        # Lineage: the follow-up hangs under the unit's first issue, the
+        # one every later follow-up hangs under too.
+        tree = ({"root": live[key].get("root") or {"id": live[key].get("id"), "number": of},
+                 "linked": False} if lineage else {})
+        found = [i for i in (ours or {}).get(key, ())
+                 if int(i["number"]) not in (of, int((tree.get("root") or {}).get("number") or 0))]
+        if found:
+            issues[key] = {**_adopt(found[0], pickup), "follow_up_of": of, **tree}
+            adopted.append({"key": key, "number": found[0]["number"],
+                            "url": found[0].get("url", ""), "follow_up": True})
+            return
+        title, body = followed(ticket, key, of)
+        if len(body) > BODY_LIMIT:
+            failed.append({"key": key, "reason": f"follow-up to #{of} is too large "
+                           f"for the tracker ({len(body)} characters)"})
+            frozen.add(key)
+            return
+        try:
+            issue = client.create_issue(repo, title, body, ticket.labels)
+        except GitHubError as exc:
+            failed.append({"key": key, "reason": f"follow-up to #{of} not created: {exc}"})
+            frozen.add(key)
+            return
+        check_labels(key, issue, ticket.labels)
+        issues[key] = {"id": issue.id, "number": issue.number, "url": issue.url,
+                       "fingerprint": ticket.fingerprint, "contract": contract_of(ticket.body),
+                       "batch": batch, "labels": list(ticket.labels), "follow_up_of": of,
+                       **({"retest": retests[key]} if key in retests else {}), **tree}
+        follow_ups.append({"key": key, "title": title, "number": issue.number,
+                           "url": issue.url, "follow_up_of": of,
+                           "labels": list(ticket.labels),
+                           **({"retest": retests[key]} if key in retests else {})})
+
     def write(key: str, ticket, state: dict) -> None:
         """Edit an untouched open issue in place to say what `ticket` says."""
         mine = issues[key]
+        held = False
         try:
             # Labels by difference, never by replacement: a PATCH of the whole
             # set would erase a pickup label added since our read, and the
@@ -1445,16 +1485,41 @@ def emit(
             says = (state.get("title") == title
                     and _stable_text(state.get("body") or "") == _stable_text(body))
             if not says:
+                # S-Q10: hold, re-read, and back off if it was claimed since.
+                client.add_labels(repo, number, [HOLD_LABEL])
+                held = True
+                again = client.issue_state(repo, number)
+                seen[number] = again
+                if any(l in pickup for l in again.get("labels") or ()):
+                    client.remove_label(repo, number, HOLD_LABEL)
+                    held = False
+                    if _contract_moved(mine.get("contract"), again.get("body") or "", ticket.body):
+                        follow_up(key, ticket)
+                    else:
+                        touched.append({"key": key, "number": number,
+                                        "reason": "changed, not edited: picked up while "
+                                                  "held for the edit"})
+                        frozen.add(key)
+                    return
                 client.update_issue(repo, number, title, body)
             current = list(state.get("labels") or ())
             add = [l for l in ticket.labels if l not in current]
             if add:
                 client.add_labels(repo, number, add)
             wrote = tuple(mine.get("labels") or ()) + tuple(labels)
-            strip = [l for l in current if _ours(l, wrote) and l not in ticket.labels]
+            strip = [l for l in current
+                     if _ours(l, wrote) and l not in ticket.labels and l != HOLD_LABEL]
             for label in strip:
                 client.remove_label(repo, number, label)
+            if held:
+                client.remove_label(repo, number, HOLD_LABEL)
+                held = False
         except (GitHubError, TypeError, ValueError, AttributeError) as exc:
+            if held:  # best effort; a hold left behind is cleared next press
+                try:
+                    client.remove_label(repo, number, HOLD_LABEL)
+                except (GitHubError, TypeError, ValueError, AttributeError):
+                    pass
             failed.append({"key": key, "reason": f"could not be edited: {exc}"})
             frozen.add(key)
             return
@@ -1550,6 +1615,17 @@ def emit(
                 tick("editing")
                 continue
             why, state = look(key)
+            # Q6 (12-19): claimed is treated like closed -- never edited; a
+            # moved contract gets a follow-up, a context-only change is
+            # reported touched below, as before.
+            claimed = (state.get("state") == "open" and not unchanged
+                       and any(l in pickup for l in state.get("labels") or ())
+                       and _contract_moved(live[key].get("contract"),
+                                           state.get("body") or "", ticket.body))
+            if claimed:
+                follow_up(key, ticket)
+                tick("editing")
+                continue
             if why is not None and state.get("state") == "closed":
                 retested = retest is not None and state.get("state_reason") == "completed"
                 if retested:
@@ -1562,44 +1638,9 @@ def emit(
                     frozen.add(key)
                     tick("editing")
                     continue
-                # The contract moved after its work merged. A fresh open issue is
-                # the only shape that gets the difference built.
-                of = int(live[key]["number"])
-                # Lineage: the follow-up hangs under the unit's first issue, the
-                # one every later follow-up hangs under too.
-                tree = ({"root": live[key].get("root") or {"id": live[key].get("id"), "number": of},
-                         "linked": False} if lineage else {})
-                found = [i for i in (ours or {}).get(key, ())
-                         if int(i["number"]) not in (of, int((tree.get("root") or {}).get("number") or 0))]
-                if found:
-                    issues[key] = {**_adopt(found[0], pickup), "follow_up_of": of, **tree}
-                    adopted.append({"key": key, "number": found[0]["number"],
-                                    "url": found[0].get("url", ""), "follow_up": True})
-                    tick("editing")
-                    continue
-                title, body = followed(ticket, key, of)
-                if len(body) > BODY_LIMIT:
-                    failed.append({"key": key, "reason": f"follow-up to #{of} is too large "
-                                   f"for the tracker ({len(body)} characters)"})
-                    frozen.add(key)
-                    tick("editing")
-                    continue
-                try:
-                    issue = client.create_issue(repo, title, body, ticket.labels)
-                except GitHubError as exc:
-                    failed.append({"key": key, "reason": f"follow-up to #{of} not created: {exc}"})
-                    frozen.add(key)
-                    tick("editing")
-                    continue
-                check_labels(key, issue, ticket.labels)
-                issues[key] = {"id": issue.id, "number": issue.number, "url": issue.url,
-                               "fingerprint": ticket.fingerprint, "contract": contract_of(ticket.body),
-                               "batch": batch, "labels": list(ticket.labels), "follow_up_of": of,
-                               **({"retest": retests[key]} if key in retests else {}), **tree}
-                follow_ups.append({"key": key, "title": title, "number": issue.number,
-                                   "url": issue.url, "follow_up_of": of,
-                                   "labels": list(ticket.labels),
-                                   **({"retest": retests[key]} if key in retests else {})})
+                # The contract moved after its work merged (or was claimed). A
+                # fresh open issue is the only shape that gets the difference built.
+                follow_up(key, ticket)
                 tick("editing")
                 continue
             if unchanged:
@@ -1839,6 +1880,9 @@ def emit(
             # its work is merged: sweeping it would overwrite `completed`.
             owned |= {int(v["root"]["number"]) for v in issues.values()
                       if (v.get("root") or {}).get("number")}
+            # Q6 (12-19): a claimed issue whose follow-up is live is still the
+            # work that follow-up builds on, not an orphan.
+            owned |= {int(v["follow_up_of"]) for v in issues.values() if v.get("follow_up_of")}
             gone_now = set(closed.values())
             for key, found in sorted(ours.items()):
                 for issue in found:
