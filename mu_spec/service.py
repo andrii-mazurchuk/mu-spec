@@ -3904,31 +3904,69 @@ def _is_identifier(text) -> bool:
     return True
 
 
-def declare_module(store: ProjectStore, project: str, body: dict) -> dict:
+def declare_module(
+    store: ProjectStore,
+    project: str,
+    body: dict,
+    issues: IssueLog | None = None,
+    now_fn: Callable[[], float] = lambda: 0.0,
+    actor: str = "unknown",
+    events: Lifecycle | None = None,
+) -> dict:
     """Record which spec entries a module implements.
 
     The bottom layer's backlink. Code is not an entry in this graph, so this
     is the only thing tying a file to the reasoning that produced it --
     without it the graph stops at spec and the scheme is decorative.
     """
-    path = body.get("path")
-    if not isinstance(path, str) or not path.strip():
-        raise ServiceError("'path' is required")
-    implements = body.get("implements")
-    if implements is not None and not isinstance(implements, list):
-        raise ServiceError("'implements' must be a list of spec identifiers")
+    batch = "modules" in body
+    rows = body.get("modules") if batch else [body]
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        raise ServiceError("'modules' must be a non-empty list of {path, implements}")
+    pairs = []
+    for row in rows:
+        path = row.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise ServiceError("'path' is required")
+        implements = row.get("implements")
+        if implements is not None and not isinstance(implements, list):
+            raise ServiceError("'implements' must be a list of spec identifiers")
+        pairs.append((path.strip(), [str(i) for i in implements or []]))
+
+    # D11 guard, checked before anything is written: a module run may close
+    # only an issue whose target this call declares a file for.
+    closes = body.get("closes_issue") or []
+    if isinstance(closes, str):
+        closes = [closes]
+    declared = {i: p for p, ids in pairs for i in ids}
+    for iid in closes:
+        found = issues.get(iid) if issues is not None else None
+        if found is None or found.project != project:
+            raise ServiceError(f"closes_issue: {iid} is not an issue of project {project}")
+        if found.status not in LIVE_ISSUE:
+            raise ServiceError(f"closes_issue: {iid} is already {found.status}")
+        if found.target not in declared:
+            raise ServiceError(
+                f"closes_issue: {iid} targets {found.target}, which this call "
+                f"does not declare ({', '.join(sorted(declared)) or 'nothing'}) "
+                "-- a module run closes only the issues its own files answer")
+
     try:
-        store.set_module(project, path, implements or [])
+        store.set_modules(project, pairs)
     except ValueError as exc:
         raise ServiceError(str(exc)) from exc
+    for iid in closes:
+        target = issues.get(iid).target
+        close_issue(issues, iid, {"status": RESOLVED,
+                                  "note": f"declared {declared[target]} implementing {target}"},
+                    now_fn, actor, events)
     manifest = store.load_manifest(project)
-    return {
-        "project": project,
-        "path": path.strip(),
-        "implements": sorted(
-            str(i) for i in manifest.modules.get(path.strip(), set())
-        ),
-    }
+    out = [{"path": p, "implements": sorted(str(i) for i in manifest.modules.get(p, set()))}
+           for p, _ in pairs]
+    reply = {"project": project, "modules": out} if batch else {"project": project, **out[0]}
+    if closes:
+        reply["closed"] = list(closes)
+    return reply
 
 
 def list_modules(store: ProjectStore, project: str) -> dict:

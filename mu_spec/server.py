@@ -805,11 +805,20 @@ def _tools() -> list[dict[str, Any]]:
             "A module claiming an architecture entry is refused outright -- "
             "it has skipped the layer that says how. `path` is the file, "
             "repository-relative, and is what a work unit hands out as its "
-            "write set.",
+            "write set. Many files? Send `modules: [{path, implements}]` "
+            "instead of `path`/`implements`: one call, applied atomically "
+            "(one bad row refuses all). `closes_issue` (issue ids) resolves "
+            "those issues in the same call, and is refused unless each "
+            "issue's target is among the declared `implements`.",
             "POST",
             "/projects/{project}/modules",
-            {"project": s, "path": s, "implements": strings},
-            ("project", "path", "implements"),
+            {"project": s, "path": s, "implements": strings,
+             "modules": {"type": "array", "items": {
+                 "type": "object",
+                 "properties": {"path": s, "implements": strings},
+                 "required": ["path", "implements"]}},
+             "closes_issue": strings},
+            ("project",),
         ),
         tool(
             "list_modules",
@@ -2169,7 +2178,8 @@ def _handle(
             return (
                 200,
                 JSON,
-                json.dumps(service.declare_module(store, project, body or {})),
+                json.dumps(service.declare_module(store, project, body or {},
+                                                  issues, now_fn, actor, events)),
             )
 
         if name == "list_modules":
