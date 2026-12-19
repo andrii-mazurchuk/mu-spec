@@ -391,3 +391,28 @@ def test_a_test_unit_uses_the_units_owning_what_its_scenarios_name():
                           "tests/test_thing.py": "T-01"})
     uses = test_uses(project(manifest, graph).units, graph)
     assert uses == {"S-01-T": ("S-02", "S-03", "S-04")}
+
+
+def test_cut_refused_with_unassigned_s(tmp_path):
+    """MS-44 (G-Q4): a live spec entry no module implements is in no work
+    unit, so no ticket would carry it. The cut refuses, naming it;
+    check_gates keeps reporting it."""
+    from mu_spec.service import auto_ship_conditions, check_gates, cut_units
+    from mu_spec.storage import ProjectStore
+    from test_server import call, comply, seed
+
+    store, prompts = ProjectStore(tmp_path / "projects"), tmp_path / "prompts"
+    prompts.mkdir()
+    mid = seed(store, prompts)
+    call(store, prompts, "POST", "/projects/m/amendments", {
+        "in_response_to": mid, "slice": "listings",
+        "entries": [comply({"layer": "S", "title": "second", "derives_from": ["A-01"]})]})
+    store.set_module("m", "search/index.py", ["S-01"])
+    out = cut_units(store, "m", {})
+    assert out["cut"] is False and out["unassigned"] == ["S-02"]
+    assert "S-02" in out["reason"]
+    assert "no_module" in {f["kind"] for f in check_gates(store, "m")["findings"]}
+    gate = auto_ship_conditions(store, "m")["conditions"]["gates"]
+    assert gate["ok"] is False and gate["unassigned"] == ["S-02"]
+    store.set_module("m", "search/second.py", ["S-02"])
+    assert cut_units(store, "m", {})["cut"] is True
