@@ -46,7 +46,7 @@ from mu_spec.body import strip_provenance
 from mu_spec.github import GitHubError
 from mu_spec.render import BODY_LIMIT, LABEL_NAMESPACE, render
 from mu_spec.identifiers import ALL_LAYERS, LEGACY_SEPARATOR, SEPARATOR, SEPARATOR_CLASS
-from mu_spec.storage import memo, stamp
+from mu_spec.storage import JOURNAL_FILE, memo, stamp
 from mu_spec.units import TEST_SUFFIX, anchor_of, canonical_key, is_test_key
 
 
@@ -227,6 +227,80 @@ def keyed_by_lineage(path: Path) -> bool:
     the live-anchor keys its issues were created under, because re-keying
     them would rename every unit an issue already carries."""
     return all(e.lineage for e in read_emissions(path))
+
+
+# Every method that changes the tracker. Reads pass through unjournaled.
+JOURNALED_WRITES = frozenset({
+    "create_issue", "update_issue", "close_issue", "add_labels", "remove_label",
+    "add_blocked_by", "remove_blocked_by", "add_sub_issue", "remove_sub_issue",
+})
+
+
+class Journaled:
+    """The client, with every write bracketed in a write-ahead journal
+    (S-Q7, MS-60). `before` -- intent, unit key, target number -- is on disk
+    before the call; `after` records the result or the error, which then
+    propagates exactly as it would have. Beside the emission log, which it
+    never touches: the log says what a press concluded, this what it tried.
+
+    JSONL; readers split on "\\n" only (the U+2028 outage)."""
+
+    def __init__(self, client, log_path: Path, now_fn: Callable[[], float]) -> None:
+        if isinstance(client, Journaled):
+            client = client._client
+        self._client = client
+        self._path = Path(log_path).parent / JOURNAL_FILE
+        self._now = now_fn
+
+    def __getattr__(self, name: str):
+        attr = getattr(self._client, name)
+        if name not in JOURNALED_WRITES:
+            return attr
+
+        def journaled(*args, **kwargs):
+            wid = uuid.uuid4().hex[:12]
+            self._write({"id": wid, "phase": "before", "op": name,
+                         **_write_target(name, args, kwargs), "at": self._now()})
+            try:
+                result = attr(*args, **kwargs)
+            except Exception as exc:
+                self._write({"id": wid, "phase": "after", "ok": False,
+                             "error": str(exc)[:500], "at": self._now()})
+                raise
+            after = {"id": wid, "phase": "after", "ok": True, "at": self._now()}
+            if hasattr(result, "number"):
+                after.update(number=result.number, issue_id=result.id)
+            self._write(after)
+            return result
+
+        return journaled
+
+    def _write(self, row: dict) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with self._path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def _write_target(op: str, args: tuple, kwargs: dict) -> dict:
+    """What a write is aimed at, from its arguments: repo, issue number, the
+    unit key the body's machine block names, and the other end of an edge."""
+    repo = args[0] if args else kwargs.get("repo")
+    rest = args[1:]
+    out: dict = {"repo": repo}
+    if op == "create_issue":
+        body = rest[1] if len(rest) > 1 else kwargs.get("body", "")
+        out["key"] = _machine_block(body).get("key")
+        out["title"] = rest[0] if rest else kwargs.get("title")
+        return out
+    out["number"] = int(rest[0]) if rest else None
+    if op == "update_issue":
+        body = rest[2] if len(rest) > 2 else kwargs.get("body", "")
+        out["key"] = _machine_block(body).get("key")
+    elif op in ("add_labels", "remove_label"):
+        out["labels"] = rest[1] if len(rest) > 1 else None
+    elif len(rest) > 1:  # blocked_by / sub-issue: the other issue's id
+        out["other_id"] = rest[1]
+    return out
 
 
 def _append(path: Path, record) -> None:
@@ -868,6 +942,7 @@ def rollback(
     **The one thing this does NOT do is decide.** A person asked; the set was
     already recorded.
     """
+    client = Journaled(client, log_path, now_fn)
     emissions, _done = read_log(log_path)
     mine = [e for e in emissions if e.repo == repo]
     targets, _wired = standing(log_path, repo)
@@ -1054,6 +1129,7 @@ def emit(
     open issue declares is checked against what the tracker holds: one waiting
     on a key no open or `completed` issue carries is reported in `dead`.
     """
+    client = Journaled(client, log_path, now_fn)
     live, wired_before = standing(log_path, repo)
     # Read before adoption replaces any record: a file is on main once a unit
     # writing it was closed `completed`, as this record holds it.

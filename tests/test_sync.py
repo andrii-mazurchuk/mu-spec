@@ -1576,3 +1576,61 @@ def test_labels_github_dropped_on_create_are_reported(tmp_path):
     gh.drop_labels = False
     fine = ship(tmp_path, gh, only="S-01", labels=("team:x",))
     assert fine["unlabelled"] == []
+
+
+# -- MS-60: the write-ahead journal ---------------------------------------------
+
+
+def _journal(tmp_path):
+    import json
+
+    path = tmp_path / "ship-journal.jsonl"
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    return [json.loads(line) for line in text.split("\n") if line]
+
+
+def test_every_write_journaled_before_and_after(tmp_path):
+    """S-Q7: a press that dies mid-run leaves GitHub half-written and nothing
+    saying which half. Every external write is bracketed: `before` (intent,
+    key, target) lands on disk first, `after` (the result) once it returns."""
+    gh = Tracker()
+    seen_before = []
+    create = gh.create_issue
+
+    def create_checking(repo, title, body, labels=()):
+        seen_before.append(_journal(tmp_path)[-1])  # on disk before the call
+        return create(repo, title, body, labels)
+
+    gh.create_issue = create_checking
+    ship(tmp_path, gh)
+    rows = _journal(tmp_path)
+    befores = [r for r in rows if r["phase"] == "before"]
+    afters = {r["id"]: r for r in rows if r["phase"] == "after"}
+
+    assert [r["op"] for r in seen_before] == ["create_issue"] * 3
+    assert all(r["phase"] == "before" for r in seen_before)
+    assert {b["id"] for b in befores} == set(afters)
+    assert all(afters[b["id"]]["ok"] for b in befores)
+    creates = [b for b in befores if b["op"] == "create_issue"]
+    assert sorted(b["key"] for b in creates) == sorted(ORDER)
+    assert sorted(afters[b["id"]]["number"] for b in creates) == [1, 2, 3]
+    wires = [b for b in befores if b["op"] == "add_blocked_by"]
+    assert len(wires) == len([c for c in gh.calls if c[0] == "wire"]) == 2
+    assert all(b["number"] for b in wires)
+    reads = {"issue_state", "open_issues", "blocked_by"}
+    assert not reads & {b["op"] for b in befores}, "reads are never journaled"
+
+
+def test_a_failed_write_is_journaled(tmp_path):
+    """The error still reaches emit exactly as before; the journal only
+    records that the write was attempted and how it ended."""
+    gh = Tracker()
+
+    def broken(repo, title, body, labels=()):
+        raise GitHubError("GitHub answered 502", status=502)
+
+    gh.create_issue = broken
+    ship(tmp_path, gh, only="S-01-T")
+    before, after = _journal(tmp_path)[-2:]
+    assert (before["phase"], after["phase"], after["id"]) == ("before", "after", before["id"])
+    assert after["ok"] is False and "502" in after["error"]

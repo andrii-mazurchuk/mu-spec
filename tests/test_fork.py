@@ -95,13 +95,13 @@ def test_a_fork_carries_no_delivery_state_and_cannot_ship_to_the_sources_repo(st
     store.set_labels("m", ["team"], ["picked"])
     store.set_delegation("m", {"enabled": True})
     project_dir = store.units_path("m").parent
-    for name in ("units.jsonl", "emissions.jsonl", "idempotency.jsonl"):
+    for name in ("units.jsonl", "emissions.jsonl", "idempotency.jsonl", "ship-journal.jsonl"):
         (project_dir / name).write_text('{"key": "x"}\n', encoding="utf-8")
     fork(store, prompts)
     forked = store.load_manifest("m-run1")
     assert forked.repo is None and forked.delegation is None
     assert forked.labels == ("team",) and forked.pickup == ("picked",)
-    for name in ("units.jsonl", "emissions.jsonl", "idempotency.jsonl"):
+    for name in ("units.jsonl", "emissions.jsonl", "idempotency.jsonl", "ship-journal.jsonl"):
         assert not (store.units_path("m-run1").parent / name).exists()
     assert store.load_manifest("m").repo == "owner/real"
 
