@@ -101,7 +101,10 @@ IDEMPOTENCY_FILE = "idempotency.jsonl"
 # was cut into and which issues it became. A fork carrying them would treat
 # the source's tickets as its own and edit them. The manifest is written last
 # and rewritten, and a pending one was settled by the load just before.
-NOT_FORKED = (UNITS_FILE, EMISSIONS_FILE, IDEMPOTENCY_FILE, MANIFEST_FILE, PENDING_FILE)
+# The Ship write-ahead journal (MS-60): beside the emission log, written by emit.
+JOURNAL_FILE = "ship-journal.jsonl"
+NOT_FORKED = (UNITS_FILE, EMISSIONS_FILE, IDEMPOTENCY_FILE, MANIFEST_FILE, PENDING_FILE,
+              JOURNAL_FILE)
 # Exactly what a route's project segment accepts, so a fork is always reachable.
 _PROJECT_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 
