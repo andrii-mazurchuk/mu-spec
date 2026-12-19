@@ -56,7 +56,6 @@ from mu_spec.gates import (
     UNTESTED,
     imports,
     two_successors,
-    undefined_names,
 )
 from mu_spec.graph import Entry, Graph
 from mu_spec.slice_gates import (
@@ -374,11 +373,6 @@ def m3(graph, manifest, prev_graph, prev_manifest) -> set[str]:
     }
 
 
-def m4(graph, manifest, prev_graph, prev_manifest) -> set[str]:
-    """`undefined_name` with the legacy reader, so DARK's prose imports count."""
-    return {str(f.id) for f in undefined_names(graph, read=_legacy)}
-
-
 def m5(graph, manifest, prev_graph, prev_manifest) -> set[str]:
     """`same_wave_edge`: the waves the step's entries were written into."""
     return {str(f.id) for f in same_wave_edges(prev_graph, prev_manifest, graph, manifest)}
@@ -423,10 +417,9 @@ REGISTRY: dict[str, Gate] = {
     "M2": m2,
     "M3": m3,
     TWO_SUCCESSORS: successors,
-    "M4": m4,
+    # M4 (undefined_name) and M7 (sweep_collision) dropped in MS-41.
     "M5": m5,
     "M6": reported(UNKNOWN_MEMBER),
-    "M7": reported(SWEEP_COLLISION),
     "M10": reported(NO_MODULE),
     UNDECLARED_TEST_PATH: reported(UNDECLARED_TEST_PATH),
 }

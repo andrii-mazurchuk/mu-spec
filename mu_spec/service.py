@@ -40,14 +40,15 @@ from mu_spec.gates import (
     ORPHAN,
     SECTIONS_EPOCH,
     STRAND_EPOCH,
+    DROPPED_KINDS,
     RETIRED_MENTION,
-    UNLINKED_MENTION,
     STRANDED,
     TWO_SUCCESSORS,
     admission_gates,
     change_state,
     live_successor,
     remedy,
+    retired_mentions,
     two_successors,
 )
 from mu_spec.graph import Entry, Graph
@@ -78,7 +79,6 @@ from mu_spec.slice_gates import (
     module_gates,
     no_module,
     slice_gates,
-    sweep_collisions,
     t_path_gaps,
     undeclared_test_paths,
 )
@@ -118,7 +118,7 @@ _BLOCKING = (
 )
 # Reported in their own list and never counted against `complete`
 # (retired 11-14, unlinked 11-15).
-COSMETIC = (RETIRED_MENTION, UNLINKED_MENTION)
+COSMETIC = (RETIRED_MENTION,)  # opt-in since MS-41 (check_gates kinds=)
 # Stamped on every entry an amendment creates. A ticket adding a rule for new
 # amendments bumps this, and the rule applies only to entries at or above the
 # epoch that introduced it (CLAUDE.md: every update is backward compatible).
@@ -283,7 +283,6 @@ def _compute_gate_report(graph: Graph, manifest: Manifest) -> dict[str, Any]:
         admission_gates(graph)
         + module_gates(manifest, graph)
         + no_module(manifest, graph)
-        + sweep_collisions(manifest, graph)
         + undeclared_test_paths(manifest, graph),
         key=lambda f: (sort_key(f.id), f.kind),
     )
@@ -2220,6 +2219,16 @@ def check_gates(store: ProjectStore, project: str, query: dict | None = None) ->
     query = query or {}
     graph, manifest = store.load_graph(project), store.load_manifest(project)
     report = _gate_report(graph, manifest)
+    kinds = set(_csv(query.get("kinds")))
+    # MS-41: retired_mention is computed only when asked for; a dropped
+    # kind answers `dropped` rather than an error or a silent nothing.
+    if RETIRED_MENTION in kinds:
+        report["cosmetic"] = report["cosmetic"] + [
+            {"kind": f.kind, "id": str(f.id), "detail": f.detail, "remedy": remedy(f.kind, f.detail)}
+            for f in retired_mentions(graph)]
+    dropped = sorted(kinds & set(DROPPED_KINDS))
+    if dropped:
+        report["dropped"] = dropped
     scope = query.get("scope")
     if scope:
         if scope in ALL_LAYERS:
@@ -2231,7 +2240,6 @@ def check_gates(store: ProjectStore, project: str, query: dict | None = None) ->
             raise ServiceError(f"'scope' must be a layer {ALL_LAYERS} or a slice: {sorted(manifest.slices)}")
         for name in ("findings", "cosmetic"):
             report[name] = [f for f in report[name] if keep(f)]
-    kinds = set(_csv(query.get("kinds")))
     summary = str(query.get("summary", "")).lower() in ("true", "1", "yes")
     if summary:
         counts: dict[str, int] = {}

@@ -538,33 +538,12 @@ def mentions(text: str, layer: str) -> tuple[str, ...]:
     return parse_body(strip_provenance(text), layer).id_mentions
 
 
-def unlinked_mentions(graph: Graph) -> list[Finding]:
-    """A spec id named in an entry's body that none of its edges reach --
-    derives_from, depends_on, supersedes, or its own id. A
-    reference the graph cannot see is one a supersession will not flag.
-
-    COMPLETENESS, reported and never blocking (D3): prose may name an entry
-    for a reason no edge expresses. Provenance lines are history, not
-    references, so they are read without (body.strip_provenance)."""
-    findings: list[Finding] = []
-    for entry in graph.entries():
-        linked = {str(entry.id), *map(str, entry.derives_from), *map(str, entry.depends_on)}
-        if entry.supersedes is not None:
-            linked.add(str(entry.supersedes))
-        named = mentions(entry.body if isinstance(entry.body, str) else "", entry.id.layer)
-        loose =[i for i in named if i.startswith(SPEC) and i not in linked]
-        if loose:
-            findings.append(Finding(UNLINKED_MENTION, entry.id,
-                                    f"names {', '.join(loose)} in its body with no edge to "
-                                    f"{'it' if len(loose) == 1 else 'them'}"))
-    return findings
-
-
 def retired_mentions(graph: Graph) -> list[Finding]:
     """A live entry whose body still cites a retired id. Tickets rewrite it
     to the live successor as they render; this says which stored prose to
     clean. COMPLETENESS, reported and never blocking (D3 ruling (b)).
-    Provenance lines are history and are read without."""
+    Provenance lines are history and are read without. Since MS-41 it is
+    computed only when a caller names it in check_gates `kinds=`."""
     findings: list[Finding] = []
     for entry in graph.entries():
         named = mentions(entry.body if isinstance(entry.body, str) else "", entry.id.layer)
@@ -590,82 +569,8 @@ def retired_mentions(graph: Graph) -> list[Finding]:
 code = functools.lru_cache(maxsize=8192)(body.code_facts)
 
 
-def _stdlib_names() -> frozenset[str]:
-    """Public names of the modules a spec's stubs lean on without saying so.
-    Not this project's to define, so never an undefined name."""
-    import importlib
-
-    names: set[str] = set()
-    for mod in (
-        "builtins typing collections collections.abc dataclasses enum pathlib "
-        "datetime decimal fractions numbers io types functools itertools "
-        "contextlib abc uuid logging json re os math statistics threading "
-        "asyncio subprocess hashlib tempfile argparse sqlite3 csv operator "
-        "random string time warnings traceback inspect copy heapq bisect "
-        "shutil socket struct queue weakref tomllib"
-    ).split():
-        try:
-            names |= {n for n in dir(importlib.import_module(mod)) if not n.startswith("_")}
-        except ImportError:
-            continue  # tomllib before 3.11
-    return frozenset(names)
-
-
-STDLIB_NAMES = _stdlib_names()
-
-
 def _specs(graph: Graph) -> list[Entry]:
     return [e for e in graph.entries() if e.id.layer == SPEC and isinstance(e.body, str)]
-
-
-def _stems(entry: Entry) -> set[str]:
-    """`pkg/model.py` -> `model`: a module imported by name is not a name."""
-    return {
-        p.rsplit("/", 1)[-1].split(".")[0]
-        for p in spec_facts(entry.body).path_mentions
-    }
-
-
-def undefined_names(graph: Graph, read: Reader = strict_imports) -> list[Finding]:
-    """M4: a name a spec imports from an entry (`Imports:`), or a CamelCase
-    type its code uses, that no live spec defines -- in a code block, as a
-    top-level def, class or assignment. DARK's S-196 typed `regenerate()`
-    over `Analysis`, which nothing ever defined.
-
-    "Defined" is anywhere in the live graph, not only by the entry imported
-    from: a name in the wrong entry is M2's question. Standard-library names,
-    the body's own bindings and parameters, and module stems are left out."""
-    specs = _specs(graph)
-    defined: set[str] = set()
-    for entry in specs:
-        defined |= code(entry.body).local | _stems(entry)
-    findings: list[Finding] = []
-    for entry in specs:
-        facts = code(entry.body)
-        items = read(entry) or ()
-        imported: list[str] = []
-        from_modules: set[str] = set()
-        for item in items:
-            try:
-                parse(item.target)
-            except InvalidIdentifier:
-                from_modules.update(item.names)
-            else:
-                imported += item.names
-        # Two letters (`Wm`, `Pa`) is a maths symbol in a stub, not a type.
-        used = sorted(n for n in facts.references - from_modules if len(n) > 2)
-        missing = [
-            n for n in dict.fromkeys(imported + used)
-            if n not in defined and n not in STDLIB_NAMES
-        ]
-        if missing:
-            findings.append(Finding(
-                UNDEFINED_NAME, entry.id,
-                f"uses {', '.join(f'`{n}`' for n in missing)}, which no live spec "
-                "entry defines in a code block -- define it in the entry that "
-                "owns it (and depend on that entry), or correct the name",
-            ))
-    return findings
 
 
 # A file name read as `x.attr` (`plant.py`) is not a member read.
@@ -758,9 +663,6 @@ def admission_gates(graph: Graph) -> list[Finding]:
         + imports(graph)
         + missing_sections(graph)
         + two_successors(graph)
-        + unlinked_mentions(graph)
-        + retired_mentions(graph)
-        + undefined_names(graph)
         + unknown_members(graph)
     )
     return sorted(findings, key=lambda f: (sort_key(f.id), f.kind))
@@ -793,6 +695,9 @@ _REMEDIES = {
     "undeclared_test_path": "declare the test module under its test directory",
 }
 ALL_KINDS = tuple(_REMEDIES)
+# MS-41 (G-Q1, G-Q3): kinds that parsed a language, no longer computed. A
+# check_gates `kinds=` naming one answers `dropped`, never an error.
+DROPPED_KINDS = (UNDEFINED_NAME, "sweep_collision", UNLINKED_MENTION)
 
 
 def remedy(kind: str, detail: str) -> str:

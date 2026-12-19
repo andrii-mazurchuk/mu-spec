@@ -17,7 +17,5 @@ def test_a_body_is_parsed_once_across_gate_passes(monkeypatch):
     real = gates.parse_body
     monkeypatch.setattr(gates, "parse_body", lambda *a: calls.append(a) or real(*a))
     for _ in range(3):
-        gates.unlinked_mentions(g)
         gates.retired_mentions(g)
     assert len(calls) == 2
-    assert [f.kind for f in gates.unlinked_mentions(g)] == [gates.UNLINKED_MENTION] * 2
