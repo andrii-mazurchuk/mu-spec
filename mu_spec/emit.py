@@ -845,6 +845,13 @@ def _retested(of: int, test_key: str, number) -> str:
 _FOLLOW_TITLE = re.compile(r"\(follow-up to #(\d+)\)\s*$")
 
 
+def _stable_text(body: str) -> tuple:
+    """An issue body as the fingerprint reads it: the prose, and the machine
+    block without `cut_seq`/`batch`, which change every press and say nothing."""
+    block = {k: v for k, v in _machine_block(body).items() if k not in ("cut_seq", "batch")}
+    return (body.rsplit("```json", 1)[0].rstrip(), json.dumps(block, sort_keys=True))
+
+
 def _machine_block(body: str) -> dict:
     try:
         block = json.loads((body or "").split("```json")[-1].split("```")[0])
@@ -1433,23 +1440,32 @@ def emit(
             number = int(mine["number"])
             of = mine.get("follow_up_of")
             title, body = followed(ticket, key, of) if of else (ticket.title, ticket.body)
-            client.update_issue(repo, number, title, body)
+            # MS-62: the issue may already say this -- a press that edited it
+            # and died before recording. Then the text is not written again.
+            says = (state.get("title") == title
+                    and _stable_text(state.get("body") or "") == _stable_text(body))
+            if not says:
+                client.update_issue(repo, number, title, body)
             current = list(state.get("labels") or ())
             add = [l for l in ticket.labels if l not in current]
             if add:
                 client.add_labels(repo, number, add)
             wrote = tuple(mine.get("labels") or ()) + tuple(labels)
-            for label in current:
-                if _ours(label, wrote) and label not in ticket.labels:
-                    client.remove_label(repo, number, label)
+            strip = [l for l in current if _ours(l, wrote) and l not in ticket.labels]
+            for label in strip:
+                client.remove_label(repo, number, label)
         except (GitHubError, TypeError, ValueError, AttributeError) as exc:
             failed.append({"key": key, "reason": f"could not be edited: {exc}"})
             frozen.add(key)
             return
-        after(key, "edited")
         issues[key] = {**mine, "fingerprint": ticket.fingerprint,
                        "contract": contract_of(ticket.body),
                        "batch": batch, "labels": list(ticket.labels)}
+        if says and not add and not strip:
+            skipped.append({"key": key, "number": mine["number"], "url": mine.get("url", ""),
+                            "reason": f"#{mine['number']} already says this; not written"})
+            return
+        after(key, "edited")
         if not any(e["key"] == key for e in edited):
             edited.append({"key": key, "number": mine["number"], "url": mine.get("url", "")})
 

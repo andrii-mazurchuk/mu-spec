@@ -456,8 +456,16 @@ def test_issue_state_carries_the_labels_too():
     }, status=200))
     assert gh.issue_state(REPO, 5) == {
         "state": "open", "state_reason": "",
-        "labels": ["cto:admitted", "kind:test"], "body": "",
+        "labels": ["cto:admitted", "kind:test"], "body": "", "title": "",
     }
+
+
+def test_issue_state_carries_the_title_in_the_same_read():
+    """MS-62: an edit is skipped when the issue already says it, title and
+    body both -- so the title comes back in the one read."""
+    gh, _rec, _ = client(FakeResponse({"state": "open", "labels": [],
+                                       "title": "S-01 index", "body": "b"}, status=200))
+    assert gh.issue_state(REPO, 5)["title"] == "S-01 index"
 
 
 def test_issue_state_carries_the_body_in_the_same_read():

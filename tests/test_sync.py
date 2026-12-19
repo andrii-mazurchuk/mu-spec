@@ -89,7 +89,8 @@ class Tracker:
             raise GitHubError("GitHub answered 502", status=502)
         issue = self.issues[number]
         state = {"state": issue["state"], "state_reason": issue["state_reason"],
-                 "labels": list(issue["labels"]), "body": issue["body"]}
+                 "labels": list(issue["labels"]), "body": issue["body"],
+                 "title": issue["title"]}
         if number in self.admit_after_read:
             self.admit_after_read.discard(number)
             issue["labels"].append("cto:admitted")
@@ -137,10 +138,11 @@ class Tracker:
 
 
 def ship(tmp_path, tracker, *, order=ORDER, edges=EDGES, waves=WAVES,
-         horizon=None, bodies=None, pickup=PICKUP, labels=(), lineage=False, fetch=None, **kw):
+         horizon=None, bodies=None, pickup=PICKUP, labels=(), lineage=False, fetch=None,
+         cut_seq=3, **kw):
     bodies = bodies or {}
     return emit(lineage=lineage,
-        log_path=tmp_path / "emissions.jsonl", repo=REPO, cut_seq=3,
+        log_path=tmp_path / "emissions.jsonl", repo=REPO, cut_seq=cut_seq,
         order=list(order), edges=edges, waves=waves, horizon=horizon,
         fetch=fetch or (lambda k: payload(k, edges.get(k, ()), bodies.get(k, "the contract"))),
         client=tracker, now_fn=lambda: 1.0, pickup=pickup, labels=labels, project="dark",
@@ -1259,7 +1261,9 @@ def test_a_settled_issue_reopened_by_hand_is_read_and_edited(tmp_path):
     _all_settled(tmp_path, gh)
     gh.issues[3].update(state="open", state_reason="reopened")
     result = ship(tmp_path, gh, labels=("team:x",))
-    assert ("state", 3) in gh.calls and ("edit", 3) in gh.calls
+    # Only the label moved: it is added, the unchanged text is not rewritten (MS-62).
+    assert ("state", 3) in gh.calls and "team:x" in gh.issues[3]["labels"]
+    assert ("edit", 3) not in gh.calls
     assert [e["key"] for e in result["edited"]] == ["S-02"]
     live, _ = standing(tmp_path / "emissions.jsonl", REPO)
     assert "settled" not in live["S-02"]
@@ -1576,6 +1580,44 @@ def test_labels_github_dropped_on_create_are_reported(tmp_path):
     gh.drop_labels = False
     fine = ship(tmp_path, gh, only="S-01", labels=("team:x",))
     assert fine["unlabelled"] == []
+
+
+# -- MS-62: touch only what changed ---------------------------------------------
+
+
+def test_unchanged_issue_not_edited(tmp_path):
+    """A press edited S-02 on GitHub and died before recording it. The next
+    press sees a stale fingerprint, but the issue already says exactly what
+    it would write: nothing is written (S-Q7, MS-62)."""
+    import shutil
+
+    gh = Tracker()
+    ship(tmp_path, gh)
+    log = tmp_path / "emissions.jsonl"
+    shutil.copy(log, tmp_path / "before.jsonl")
+    ship(tmp_path, gh, bodies={"S-02": "the contract, revised"})
+    assert ("edit", 3) in gh.calls
+    shutil.copy(tmp_path / "before.jsonl", log)  # the record is lost
+
+    gh.calls.clear()
+    result = ship(tmp_path, gh, bodies={"S-02": "the contract, revised"})
+    assert gh.writes() == []
+    assert result["counts"]["edited"] == 0
+
+    # A re-press under a new cut: only cut_seq in the machine block differs,
+    # which the fingerprint ignores too.
+    shutil.copy(tmp_path / "before.jsonl", log)
+    gh.calls.clear()
+    ship(tmp_path, gh, bodies={"S-02": "the contract, revised"}, cut_seq=9)
+    assert gh.writes() == []
+
+
+def test_changed_issue_still_edited(tmp_path):
+    gh = Tracker()
+    ship(tmp_path, gh)
+    gh.calls.clear()
+    ship(tmp_path, gh, bodies={"S-02": "the contract, revised"})
+    assert gh.writes() == [("edit", 3)]
 
 
 # -- MS-60: the write-ahead journal ---------------------------------------------
