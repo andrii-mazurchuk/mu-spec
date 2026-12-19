@@ -1349,6 +1349,9 @@ def _implemented(store, prompts):
          {"path": "search/index.py", "implements": ["S-01"]})
     call(store, prompts, "POST", "/projects/m/modules",
          {"path": "payouts/ledger.py", "implements": ["S-03"]})
+    # MS-44: a cut refuses while any live spec entry has no module.
+    call(store, prompts, "POST", "/projects/m/modules",
+         {"path": "payouts/nightly.py", "implements": ["S-02"]})
     return mid
 
 
@@ -2499,6 +2502,7 @@ def test_a_successful_cut_returns_the_units_and_a_sequence_number(
     assert payload["note"] == "first"
     assert sorted(m for u in payload["units"] for m in u["modules"]) == [
         "payouts/ledger.py",
+        "payouts/nightly.py",
         "search/index.py",
     ]
 
@@ -2531,6 +2535,7 @@ def test_units_before_any_cut_still_shows_the_live_projection(store, prompts):
     assert payload["drift"] is None
     assert sorted(m for u in payload["live"]["units"] for m in u["modules"]) == [
         "payouts/ledger.py",
+        "payouts/nightly.py",
         "search/index.py",
     ]
 
@@ -2715,11 +2720,12 @@ def test_a_work_units_write_set_is_module_paths_not_entry_ids(store, prompts):
 
 
 def test_an_entry_no_module_implements_has_no_work_unit(store, prompts):
-    """S-02 is stated and nothing was built for it. Inventing an empty unit
-    would hand someone a branch with no files in it; the honest answer is
-    that this entry is in no piece of work yet."""
-    _implemented(store, prompts)
-    status, payload = call(store, prompts, "GET", "/projects/m/units/S-02")
+    """A spec entry is stated and nothing was built for it. Inventing an empty
+    unit would hand someone a branch with no files in it; the honest answer
+    is that this entry is in no piece of work yet."""
+    mid = _implemented(store, prompts)
+    _spec_in(store, prompts, mid, "payouts", "not built yet", "A-02")  # S-04, no module
+    status, payload = call(store, prompts, "GET", "/projects/m/units/S-04")
     assert status == 400
     assert "no work unit" in payload["error"]
     assert "nothing implements" in payload["error"]
@@ -2748,7 +2754,7 @@ def test_listing_cuts_reports_each_cuts_header(store, prompts):
         (1, "first"),
         (2, "second"),
     ]
-    assert all(c["units"] == 2 for c in payload["cuts"])
+    assert all(c["units"] == 3 for c in payload["cuts"])
 
 
 def test_a_unit_that_depends_on_another_reports_it_in_follows(store, prompts):
@@ -3085,6 +3091,9 @@ def _emit_ready(store, prompts):
     mid = _two_columns(store, prompts)
     call(store, prompts, "POST", "/projects/m/modules",
          {"path": "search/index.py", "implements": ["S-01"]})
+    # MS-44: a cut refuses while any live spec entry has no module.
+    call(store, prompts, "POST", "/projects/m/modules",
+         {"path": "payouts/nightly.py", "implements": ["S-02"]})
     call(store, prompts, "POST", "/projects/m/repo", {"repo": "owner/name"})
     call(store, prompts, "POST", "/projects/m/units/cut", {"note": "ready"})
     return mid

@@ -2476,6 +2476,11 @@ def _marks(graph: Graph) -> dict[str, int]:
     return out
 
 
+def _unassigned(manifest: Manifest, graph: Graph) -> list[str]:
+    """Live spec entries no declared module implements (MS-44)."""
+    return [str(f.id) for f in no_module(manifest, graph)]
+
+
 def cut_units(
     store: ProjectStore,
     project: str,
@@ -2490,12 +2495,13 @@ def cut_units(
     projection that recomputed itself silently would move work units under
     someone mid-sentence, or after work had already gone out from them.
 
-    Two hard refusals and no others. The graph must be sound, for the same
-    reason nothing else is issued from a broken chain. And there must be at
+    Three hard refusals and no others. The graph must be sound, for the same
+    reason nothing else is issued from a broken chain. There must be at
     least one module: a cut with no write sets is not a cut, it is a list of
-    entries nobody can be handed.
+    entries nobody can be handed. And since MS-44 (G-Q4) every live spec
+    entry must have one, or it would be in no unit and no ticket.
 
-    Everything else reports. Entries without a module, modules claiming only
+    Everything else reports. Modules claiming only
     retired entries, units that span a slice, dependency targets in no unit
     -- all loud, none blocking. Re-cutting is free and expected.
     """
@@ -2521,6 +2527,18 @@ def cut_units(
             "unimplemented": [
                 str(e.id) for e in graph.entries() if e.id.layer == SPEC
             ],
+        }
+    # MS-44 (G-Q4): a live spec entry no module implements is in no work
+    # unit, so no ticket would carry it. check_gates keeps reporting it.
+    unassigned = _unassigned(manifest, graph)
+    if unassigned:
+        return {
+            "project": project,
+            "cut": False,
+            "reason": f"{', '.join(unassigned)} {'has' if len(unassigned) == 1 else 'have'} "
+            "no module, so no work unit would carry them -- declare the module "
+            "that implements each (declare_module), then cut",
+            "unassigned": unassigned,
         }
 
     projection = units.project(manifest, graph, _lineage(store, project))
@@ -3545,10 +3563,11 @@ def auto_ship_conditions(store: ProjectStore, project: str, busy: bool = False) 
         if blocker not in standing
         or (standing[blocker].get("settled") or {}).get("state_reason") == "not_planned"
     ]
+    unassigned = _unassigned(manifest, graph)
     conditions["gates"] = {
-        "ok": gates["sound"] and bool(manifest.modules) and not dead_ends
+        "ok": gates["sound"] and bool(manifest.modules) and not unassigned and not dead_ends
         and not cycle and not dead_blockers,
-        "sound": gates["sound"], "modules": bool(manifest.modules),
+        "sound": gates["sound"], "modules": bool(manifest.modules), "unassigned": unassigned,
         "dead_ends": dead_ends, "cycle": cycle, "dead_blockers": dead_blockers,
     }
 

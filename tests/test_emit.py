@@ -460,6 +460,7 @@ def _retiring(tmp_path, body: str):
     store.append("p", [Entry(id=parse("T-01"), derives_from=(parse("S-01"),),
                              title="the case", purpose="why")])
     store.set_module("p", "app/thing.py", ["S-01"])
+    store.set_module("p", "app/shape.py", ["S-03"])  # MS-44: every live S has a module
     store.set_module("p", "tests/test_thing.py", ["T-01"])
     store.set_repo("p", "owner/name")
     _cut(store)
@@ -477,8 +478,10 @@ def test_a_retired_citation_ships_rewritten_to_its_live_successor(tmp_path, monk
     result = service.emit_tickets(store, "p", client=client)
     assert result["emitted"] is True
     # The test unit carries S-01's body as its direct parent, so it is rewritten too.
-    assert all("Reads the shape S-03 (was S-02) defines." in body
-               for _, _, body, _ in client.created)
+    # (S-03's own unit, shipped since MS-44 made every live S implemented,
+    # does not cite S-02 and is left out.)
+    carrying = [body for _, title, body, _ in client.created if "app/shape.py" not in title]
+    assert carrying and all("Reads the shape S-03 (was S-02) defines." in body for body in carrying)
     assert store.load_graph("p").get(parse("S-01")).body == "Reads the shape S-02 defines."
 
 
