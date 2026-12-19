@@ -207,28 +207,38 @@ Anchoring on the spec entry bounds it: on `t-finance`, at most four modules per 
 implements several entries — so neither side can be the grain on its own. The spec entry
 is the only anchor that is one-per-contract by definition.
 
-### Write sets overlap, and overlap is not an order
+### Write sets overlap, and Ship orders the overlap
 
 A file implementing several spec entries is written by several units. That is expected,
 not a defect to be grouped away.
 
 **Overlap is reported as a relation** — computed in both directions, stored in neither,
-exactly as `covers`/`covered_by` are. It is deliberately **not an edge**. Two
-overlapping units must not be dispatched *simultaneously*; beyond that they need no
-order relative to each other, and inventing one where the spec states no dependency
-would be a scheduler deciding — the thing this section refuses everywhere else. On
-`t-finance`: thirty-seven overlapping pairs, twelve of them inside a single wave.
+exactly as `covers`/`covered_by` are. In the projection it is still **not an edge**: it
+feeds no wave and no horizon, and the slice graph never sees it. On `t-finance`:
+thirty-seven overlapping pairs, twelve of them inside a single wave.
+
+**On the tracker it is an order (S-Q4, Andrey 12-10; MS-66).** This reverses the earlier
+position ("overlap is not an order") on purpose: "must not run at the same time" was a
+rule nobody's tooling could enforce, and native `blocked_by` is. Ship orders units
+sharing a file deterministically — earlier wave first, then lower id — and wires it as
+a GitHub dependency. Per shared file each unit waits only on the one just before it: the
+same order transitively, in N−1 links rather than a clique (a copy of DARK: 102 links,
+at most 10 on one issue, against 479 and 71). The order runs from an earlier
+(wave, id) to a later one, the same direction as every projected edge, so it can never
+close a loop. Nothing here decides anything a spec did not state: the order is a
+function of the cut, reproducible by anyone holding it.
 
 **Overlap is not dependence, and disjointness is not independence.** A unit's entries may
-`depends_on` another unit's, and then it waits. Two units may be worked at the same time
-only with both — no edge between them, and no shared file.
+`depends_on` another unit's, and then it waits in the projection. A shared file only
+orders the two on the tracker.
 
 ### What a unit emits
 
 Three things, so that whoever consumes a unit can choose its own batch size:
 
 - **`edges`** — the units this one waits on. The contract.
-- **`overlap`** — the units it may not run beside.
+- **`overlap`** — the units sharing a file with it; Ship turns these into tracker
+  blockers, earlier (wave, id) first.
 - **`size`** — entries, modules, body bytes.
 
 A harness driving a frontier model may take three units in one session; one driving a
@@ -588,15 +598,26 @@ package is issued:*
   (undeclared path)? A file implemented from two slices (split ownership) is *reported*,
   not refused, for now (10-24): §4a expects shared files, and the slice audit catches it.
 
+- Do `depends_on` edges inside one layer form a loop? (dependency cycle)
+- Does a new S (at the sections rule epoch or later) carry its required labelled
+  sections — an interface fence, or `Interface: none`? (missing section; older entries
+  are grandfathered)
+
 *Complete — the report of what is left to do, never a blocker:*
 - Does every entry above have at least one entry below serving it? (unserved
-  requirements)
-- Read out of code, and each a regex approximation that leans towards silence (D3: no
-  proxy gates): does every name a spec imports or types over have a live definition in
-  some spec's code block (undefined name); does every `x.attr` a spec reads exist on the
-  class another spec declares (unknown member); does a spec's test sweep ban a token a
-  sibling's code in the swept directory must use (sweep collision); once modules are
-  declared, does every spec have one (no module)?
+  requirements) Does every spec have a scenario judging it? (untested)
+- Entry shape, reported: `Imports:` naming ids instead of names (imports id), no
+  `Imports:` line (no imports line).
+- Read out of code, one regex approximation left (D3: no proxy gates): does a
+  `CamelCase.attr` a spec reads exist on the class its dependency declares (missing
+  member)? `undefined_name`, `sweep_collision`, `unlinked_mention` and the old
+  `unknown_member` were dropped in phase 4 (MS-41/42): each misfired more than it
+  caught. `retired_mention` is opt-in (`check_gates kinds=`).
+- Module coverage: a file implemented from two slices is one `split_ownership`
+  finding per file; a test file a scenario names that no module declares is
+  `undeclared_test_path`. Since MS-44 a live spec with **no module refuses the cut**
+  (and `auto_ship`): no unit could carry it.
+- Every finding carries a `remedy` (MS-40): what to do about it, in one line.
 - At the amendment only, since the edge itself then moves the slice: does a new entry
   depend on a slice that was in its own slice's wave when it was written (same-wave
   edge)?
