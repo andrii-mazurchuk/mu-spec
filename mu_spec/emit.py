@@ -282,6 +282,66 @@ class Journaled:
         with self._path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
+    def pending(self, repo: str) -> "tuple[list[dict], list[int]]":
+        """What a dead press left: `before` rows with no `after` (nor a later
+        `resolved`), and the issues a hold may still sit on -- added and
+        never removed or released (MS-61)."""
+        try:
+            text = self._path.read_text(encoding="utf-8")
+        except OSError:
+            return [], []
+        rows = [json.loads(line) for line in text.split("\n") if line.strip()]
+        closed = {r["id"] for r in rows if r.get("phase") in ("after", "resolved") and r.get("id")}
+        failed = {r["id"] for r in rows if r.get("phase") == "after" and r.get("ok") is False}
+        unmatched, holds = [], {}
+        for r in rows:
+            if r.get("phase") == "resolved" and r.get("op") == "hold":
+                holds.pop(r.get("number"), None)
+            if r.get("phase") != "before" or r.get("repo") != repo:
+                continue
+            if r["id"] not in closed:
+                unmatched.append(r)
+            if r["id"] in failed:
+                continue
+            if r.get("op") == "add_labels" and HOLD_LABEL in (r.get("labels") or ()):
+                holds[r.get("number")] = True
+            elif r.get("op") == "remove_label" and r.get("labels") == HOLD_LABEL \
+                    and r["id"] in closed:
+                holds.pop(r.get("number"), None)
+        return unmatched, [n for n in holds if n is not None]
+
+    def resolve(self, row: dict) -> None:
+        self._write({**row, "phase": "resolved", "at": self._now()})
+
+
+def _resume(client: "Journaled", repo: str) -> dict:
+    """Close out what a dead press left before this one writes anything
+    (S-Q7, D19, MS-61). An unmatched write needs no replay: this press reads
+    GitHub and adopts an issue it finds by key (no duplicate), and an edit
+    whose text already landed is not rewritten (MS-62). So each is reported
+    once and marked resolved. A hold still on an issue is taken off."""
+    unmatched, holds = client.pending(repo)
+    out: dict = {"resumed": [], "holds_released": [], "holds_stuck": []}
+    for number in holds:
+        try:
+            labels = client.issue_state(repo, number).get("labels") or ()
+            if HOLD_LABEL in labels:
+                client.remove_label(repo, number, HOLD_LABEL)
+                out["holds_released"].append({"number": number})
+            else:
+                client.resolve({"op": "hold", "number": number})
+        except (GitHubError, TypeError, ValueError, AttributeError) as exc:
+            out["holds_stuck"].append({
+                "number": number, "error": str(exc)[:200],
+                "remedy": f"#{number} may still carry `{HOLD_LABEL}` from a press "
+                          "that died; press again, or remove the label by hand "
+                          "-- consumers skip a held issue until it goes"})
+    for row in unmatched:
+        out["resumed"].append({"op": row.get("op"), "key": row.get("key"),
+                               "number": row.get("number")})
+        client.resolve({"id": row["id"], "how": "reconciled by the next press"})
+    return out
+
 
 def _write_target(op: str, args: tuple, kwargs: dict) -> dict:
     """What a write is aimed at, from its arguments: repo, issue number, the
@@ -1139,6 +1199,7 @@ def emit(
     on a key no open or `completed` issue carries is reported in `dead`.
     """
     client = Journaled(client, log_path, now_fn)
+    resume = _resume(client, repo)
     live, wired_before = standing(log_path, repo)
     # Read before adoption replaces any record: a file is on main once a unit
     # writing it was closed `completed`, as this record holds it.
@@ -1184,7 +1245,7 @@ def emit(
     # listing, not recorded as settled.
     cycle = merge_cycle(edges, {})
     if cycle:
-        return {**cycle_refusal(cycle), "repo": repo, "cut_seq": cut_seq}
+        return {**resume, **cycle_refusal(cycle), "repo": repo, "cut_seq": cut_seq}
     listed = {int(i["number"]) for found in (ours or {}).values() for i in found}
 
     def open_in(numbers: set[int]):
@@ -1926,6 +1987,7 @@ def emit(
     merge_order = [{"blocked": k, "blocker": b, "order": MERGE}
                    for k in order for b in orders["now"].get(k, ())]
     return {
+        **resume,
         "emitted": True,
         "repo": repo,
         "cut_seq": cut_seq,
