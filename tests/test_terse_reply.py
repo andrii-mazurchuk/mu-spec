@@ -48,3 +48,24 @@ def test_full_is_not_part_of_the_idempotent_write(store, prompts):
     again = amend(store, prompts, mid, idempotency_key="k1", full=True)
     assert again[0] != 409
     assert again[1]["created"] == first[1]["created"]
+
+
+def test_write_reply_short_when_full_false(store, prompts):
+    """D16: a write answers with what the caller acts on. The echo stays the
+    default until MS-83 flips it."""
+    seed(store, prompts)
+    raise_ = {"target": "S-01", "kind": "additive", "claim": "x"}
+    _, echoed = call(store, prompts, "POST", "/projects/m/issues", raise_)
+    assert "claim" in echoed
+    _, short = call(store, prompts, "POST", "/projects/m/issues", {**raise_, "full": False})
+    assert short == {"id": "iss-0002", "status": "open", "round": 1}
+
+    _, closed = call(store, prompts, "POST", "/projects/m/issues/iss-0002/close",
+                     {"status": "resolved", "full": False})
+    assert closed == {"id": "iss-0002", "status": "resolved", "round": 1}
+
+    status, audit = call(store, prompts, "POST", "/projects/m/audits", {
+        "scope": ["S-01"], "layer": "S", "questions": [], "outcome": "pass",
+        "issues": [], "full": False})
+    assert status == 201, audit
+    assert set(audit) == {"id", "status"} and audit["status"] == "pass"
