@@ -103,3 +103,88 @@ def test_the_sha_of_this_checkout_is_what_git_says(monkeypatch):
     if head.returncode != 0:
         pytest.skip("not a git checkout")
     assert git_sha(REPO) == head.stdout.strip()
+
+
+# -- MS-70: per-project states ---------------------------------------------------
+
+
+def _project_in(tmp_path, name):
+    from test_server import _implemented
+
+    prompts = tmp_path / "prompts"
+    prompts.mkdir(exist_ok=True)
+    (prompts / "default.md").write_text("x", encoding="utf-8")
+    store = ProjectStore(tmp_path / name)
+    _implemented(store, prompts)  # project "m": sound, every S has a module
+    store.set_repo("m", "o/r")
+    return store
+
+
+def _ship(store, at, settled):
+    issue = {"id": 1, "number": 1}
+    if settled:
+        issue["settled"] = {"number": 1, "fingerprint": "f", "state_reason": "completed"}
+    store.emissions_path("m").write_text(json.dumps({
+        "seq": 1, "at": at, "cut_seq": 1, "repo": "o/r", "wired": [],
+        "issues": {"S-01": issue}}) + "\n", encoding="utf-8")
+
+
+def _state(store):
+    _, _, raw = handle("GET", "/stats", store, store.root(), now_fn=lambda: 1e10)
+    return json.loads(raw)["metrics"]["projects"]["m"]
+
+
+def test_project_states_four_way(tmp_path):
+    """ST: drafting -> ready -> implementing -> implemented, computed from the
+    store alone. "All closed" is the proxy for "code matches spec", not proof."""
+    ready = _project_in(tmp_path, "ready")
+    assert _state(ready)["state"] == "ready"  # finished, never shipped
+
+    drafting = _project_in(tmp_path, "drafting")
+    handle("POST", "/projects/m/issues", drafting, drafting.root(),
+           {"target": "S-01", "kind": "additive", "claim": "x"}, now_fn=lambda: 5.0)
+    row = _state(drafting)
+    assert row["state"] == "drafting" and row["open_issues"] == 1
+    assert row["oldest_open_age"] == 1e10 - 5.0
+
+    implementing = _project_in(tmp_path, "implementing")
+    _ship(implementing, at=1e10, settled=False)
+    row = _state(implementing)
+    assert (row["state"], row["open_work_units"]) == ("implementing", 1)
+
+    implemented = _project_in(tmp_path, "implemented")
+    _ship(implemented, at=1e10, settled=True)
+    assert _state(implemented)["state"] == "implemented"
+
+    changed = _project_in(tmp_path, "changed")
+    _ship(changed, at=1.0, settled=True)  # shipped long before the graph's last write
+    assert _state(changed)["state"] == "ready"
+
+
+def test_stats_rows_and_dropped_fields(tmp_path):
+    """Item 11 (Andrey 12-19): the old aggregate fields are dropped now."""
+    store = _project_in(tmp_path, "s")
+    _, _, raw = handle("GET", "/stats", store, store.root(), now_fn=lambda: 1e10)
+    metrics = json.loads(raw)["metrics"]
+    row = metrics["projects"]["m"]
+    assert set(row) == {"state", "open_issues", "oldest_open_age", "open_work_units",
+                        "checked_at", "last_write", "sound", "bytes", "live_chars"}
+    assert row["sound"] is True and row["bytes"] > 0 and row["live_chars"] > 0
+    assert metrics["state_bytes"] >= row["bytes"]
+    for gone in ("entries", "entries_by_layer", "slices", "modules", "unimplemented_spec",
+                 "semantic_issues", "change_locality_mean", "corrections_by_layer"):
+        assert gone not in metrics
+
+
+def test_stats_never_calls_github(tmp_path, monkeypatch):
+    from mu_spec import github
+
+    store = _project_in(tmp_path, "g")
+    _ship(store, at=1e10, settled=False)
+
+    def boom(*_a, **_k):
+        raise AssertionError("/stats must never reach GitHub")
+
+    monkeypatch.setattr(github.GitHub, "_request", boom)
+    monkeypatch.setattr(github.GitHub, "__init__", boom)
+    assert _state(store)["state"] == "implementing"

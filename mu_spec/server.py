@@ -46,6 +46,13 @@ GIT_SHA_ENV = "HOLONIC_GIT_SHA"
 _CHECKOUT = Path(__file__).resolve().parent.parent
 
 
+def _background(fn) -> None:
+    """MS-70: /stats warms a project's gate cache off the request path."""
+    import threading
+
+    threading.Thread(target=fn, daemon=True).start()
+
+
 def git_sha(checkout: Path = _CHECKOUT) -> str | None:
     """The commit this code was served from, or None when that is not known.
 
@@ -1711,6 +1718,7 @@ def handle(
     sha_fn: Callable[[], str | None] = git_sha,
     actor: str | None = None,
     drafts: "service.Drafts | None" = None,
+    warm: Callable[[Callable[[], None]], None] | None = None,
 ) -> tuple[int, str, str]:
     """Resolve one request to (status, content_type, body).
 
@@ -1736,7 +1744,7 @@ def handle(
         actor or "unknown"
     )
     args = (method, raw_path, store, prompts_dir, body, now_fn, inbox, issues,
-            events, runs, emit_client, identity_client, sha_fn, who, drafts)
+            events, runs, emit_client, identity_client, sha_fn, who, drafts, warm)
     if method != "POST":
         return _handle(*args)
 
@@ -1820,6 +1828,7 @@ def _handle(
     sha_fn: Callable[[], str | None],
     actor: str,
     drafts: "service.Drafts | None" = None,
+    warm: Callable[[Callable[[], None]], None] | None = None,
 ) -> tuple[int, str, str]:
     parsed = urlparse(raw_path)
     # Identifiers are ASCII now and need no encoding. The old U+00B7
@@ -1886,7 +1895,7 @@ def _handle(
                         "unit": UNIT_NAME,
                         "computed_at": now_fn(),
                         "metrics": {
-                            **service.unit_metrics(store, inbox, issues),
+                            **service.unit_metrics(store, inbox, issues, now_fn, warm),
                             # Which store answers and which build: several
                             # instances once ran at once, and sessions
                             # verified against the wrong one.
@@ -2310,7 +2319,7 @@ def build_handler(
                     )
                     return
             status, content_type, body = handle(
-                method, self.path, store, prompts_dir, payload, runs=runs,
+                method, self.path, store, prompts_dir, payload, runs=runs, warm=_background,
                 identity_client=github_client(), drafts=drafts,
                 actor=self.headers.get("X-Actor"),
             )
