@@ -1567,6 +1567,8 @@ def read_prompt(prompts_dir: Path, tier: str) -> str | None:
 _ROUTES: list[tuple[str, "re.Pattern[str]", str]] = [
     ("GET", re.compile(r"^/health$"), "health"),
     ("GET", re.compile(r"^/stats$"), "stats"),
+    # The gateway pokes this on its schedule (every 10 min, MS-71).
+    ("POST", re.compile(r"^/trigger$"), "trigger"),
     ("GET", re.compile(r"^/stats/structure$"), "structure"),
     ("GET", re.compile(r"^/tools$"), "tools"),
     # The second manifest: what a person may press. Never discovered,
@@ -1910,6 +1912,10 @@ def _handle(
             return 200, JSON, json.dumps({
                 "unit": UNIT_NAME, "computed_at": now_fn(),
                 "metrics": service.unit_structure(store)})
+
+        if name == "trigger":
+            return 200, JSON, json.dumps(service.refresh_github(
+                store, emit_client, now_fn, force=bool((body or {}).get("force"))))
 
         if name == "tools":
             return 200, JSON, json.dumps({"unit": UNIT_NAME, "tools": _tools()})
