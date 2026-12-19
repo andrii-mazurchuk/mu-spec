@@ -308,32 +308,42 @@ def test_routing_an_empty_queue_produces_nothing(tmp_path):
     assert route(_manifest(), _graph(), []) == ([], [])
 
 
-def test_an_issue_against_an_unsliced_entry_escalates_rather_than_batching():
-    """Intent is never sliced. A triage session that flags "the requester
-    never said what the home currency is" is not describing a defect an
-    agent can repair -- only the requester knows. Routed as a batch it
-    produced a phantom repair session against a slice named "".
-    """
-    from mu_spec.graph import Entry, Graph
-    from mu_spec.identifiers import parse
+def _iss(n, target, kind="additive", at=0.0):
     from mu_spec.issues import Issue
-    from mu_spec.reconcile import UNOWNED, route
-    from mu_spec.storage import Manifest
 
-    graph = Graph([Entry(id=parse("I-01"), title="intent")])
-    issue = Issue(
-        id="iss-0001",
-        project="m",
-        target="I-01",
-        target_slice=None,
-        raised_by=None,
-        kind="additive",
-        claim="no home currency stated",
-        round=1,
-    )
-    batches, escalations = route(Manifest(project="m", slices={}), graph, [issue])
-    assert batches == []
-    assert [e.reason for e in escalations] == [UNOWNED]
+    return Issue(id=f"iss-{n:04d}", project="m", target=target, target_slice=None,
+                 raised_by=None, kind=kind, claim="c", round=1, at=at)
+
+
+def test_intent_batch():
+    """Intent is never sliced, so its issues used to escalate as `unowned`
+    (and before that, made a phantom batch named ""). IM-Q5: they get their
+    own `intent` batch, first in order. `unowned` is left for an
+    unparseable target or a sliceable entry that has no slice."""
+    from mu_spec.reconcile import UNOWNED
+
+    graph = Graph([Entry(id=parse("I-01"), title="intent"),
+                   Entry(id=parse("S-01"), title="index"),
+                   Entry(id=parse("S-09"), title="loose")])
+    manifest = Manifest(project="m", slices={
+        "listings": Slice(name="listings", members={parse("S-01")})})
+    issues = [_iss(1, "S-01"), _iss(2, "I-01"), _iss(3, "S-09"), _iss(4, "not an id")]
+    batches, escalations = route(manifest, graph, issues)
+    assert [(b.slice, [i.id for i in b.issues]) for b in batches] == [
+        ("intent", ["iss-0002"]), ("listings", ["iss-0001"])]
+    assert {e.issue: e.reason for e in escalations} == {
+        "iss-0003": UNOWNED, "iss-0004": UNOWNED}
+
+
+def test_batch_span_and_additive_only():
+    log_ = [_iss(1, "S-01", at=5.0), _iss(2, "S-01", at=2.0),
+            _iss(3, "S-02", "semantic", at=9.0), _iss(4, "S-03", at=1.0)]
+    batches, _ = route(_manifest(), _graph(), log_)
+    out = {b.slice: b.to_json() for b in batches}
+    assert out["listings"]["raised_at"] == {"first": 2.0, "last": 5.0}
+    assert out["listings"]["additive_only"] is True
+    assert out["payouts"]["additive_only"] is False
+    assert out["payouts"]["raised_at"] == {"first": 1.0, "last": 9.0}
 
 
 def test_an_issue_naming_a_slice_that_does_not_exist_escalates():
