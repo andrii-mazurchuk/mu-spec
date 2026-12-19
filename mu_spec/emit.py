@@ -46,6 +46,7 @@ from mu_spec.body import strip_provenance
 from mu_spec.github import GitHubError
 from mu_spec.render import BODY_LIMIT, LABEL_NAMESPACE, render
 from mu_spec.identifiers import ALL_LAYERS, LEGACY_SEPARATOR, SEPARATOR, SEPARATOR_CLASS
+from mu_spec.identifiers import InvalidIdentifier, parse as parse_id, sort_key
 from mu_spec.storage import JOURNAL_FILE, memo, stamp
 from mu_spec.units import TEST_SUFFIX, anchor_of, canonical_key, is_test_key
 
@@ -1250,6 +1251,15 @@ def emit(
     # ticket written in this press is stamped with.
     batch = _next_seq(log_path)
     in_cut = set(order)
+    wave_of = {k: i for i, wave in enumerate(waves or ()) for k in wave}
+
+    def rank(key: str) -> tuple:
+        """(wave, id): the deterministic order overlap is wired in (S-Q4)."""
+        try:
+            ident = sort_key(parse_id(anchor_of(key)))
+        except (InvalidIdentifier, ValueError):
+            ident = (key,)
+        return (wave_of.get(key, len(wave_of)), ident, is_test_key(key))
 
     ours = _open_by_key(client, repo, project)
     adopted: list[dict] = []
@@ -1362,6 +1372,26 @@ def emit(
         unit = fetch(key)
         if isinstance(unit, dict) and orders["now"].get(key):
             unit = {**unit, "merge_after": list(orders["now"][key])}
+        if isinstance(unit, dict) and unit.get("overlap"):
+            # S-Q4 (MS-66): a unit sharing a file waits on every such unit
+            # earlier by (wave, id). Same direction as every projected edge,
+            # so no loop; one already followed adds nothing.
+            taken = set(unit.get("follows") or ()) | set(unit.get("merge_after") or ())
+            earlier = {o for o in unit["overlap"] if o in in_cut and rank(o) < rank(key)}
+            scope = unit.get("file_scope") or {}
+            if scope:
+                # Per shared file, only the unit just before this one: the
+                # same order transitively, without a clique of links (DARK
+                # S-352-T would get 71; GitHub caps blocked_by per issue).
+                nearest = set()
+                for others in scope.values():
+                    on_file = {o.get("unit") for o in others} & earlier
+                    if on_file:
+                        nearest.add(max(on_file, key=rank))
+                earlier = nearest
+            after = sorted((o for o in earlier if o not in taken), key=rank)
+            if after:
+                unit = {**unit, "overlap_after": after}
         asks[key] = unit
         was = unit.get("follows_was") if isinstance(unit, dict) else None
         if was:
@@ -1471,7 +1501,8 @@ def emit(
                 continue
             was = asks[blocked].get("follows_was") or {}
             for blocker in (list(asks[blocked].get("follows") or ())
-                            + list(asks[blocked].get("merge_after") or ())):
+                            + list(asks[blocked].get("merge_after") or ())
+                            + list(asks[blocked].get("overlap_after") or ())):
                 names = {blocker, *was.get(blocker, ())}
                 why = f"no issue carries {blocker}"
                 for name in sorted(names):
@@ -1853,9 +1884,12 @@ def emit(
                     continue
                 write(key, ticket, state)
         merging = orders["now"]
+        overlapping = {k: tuple(u.get("overlap_after") or ()) for k, u in asks.items()
+                       if isinstance(u, dict) and u.get("overlap_after")}
         wiring = {k: tuple(edges.get(k, ()) or ()) + tuple(
                       b for b in merging.get(k, ()) if b not in (edges.get(k, ()) or ()))
-                  for k in set(edges) | set(merging)}
+                  + overlapping.get(k, ())
+                  for k in set(edges) | set(merging) | set(overlapping)}
 
         # -- the order: declare what the cut has, remove what it dropped ---------
         wanted = {

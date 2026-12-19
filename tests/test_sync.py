@@ -1695,6 +1695,75 @@ def test_claimed_issue_with_context_only_change_is_left_alone(tmp_path):
     assert "team:x" not in gh.issues[3]["labels"]
 
 
+# -- MS-66: overlap is an order -------------------------------------------------
+
+O_ORDER = ["S-01-T", "S-01", "S-03", "S-02"]
+O_EDGES = {"S-01": ("S-01-T",), "S-02": ("S-01",), "S-03": ("S-01",)}
+O_WAVES = [["S-01-T"], ["S-01"], ["S-02", "S-03"]]
+
+
+def _overlapping(tmp_path, gh, overlap):
+    def fetch(k):
+        unit = payload(k, O_EDGES.get(k, ()))
+        unit["overlap"] = list(overlap.get(k, ()))
+        return unit
+
+    return ship(tmp_path, gh, order=O_ORDER, edges=O_EDGES, waves=O_WAVES, fetch=fetch)
+
+
+def test_overlap_wired_blocked_by_wave_then_id(tmp_path):
+    """S-Q4: units sharing a file stop being "not at the same time" and become
+    native blocked_by, the later (wave, then id) waiting on the earlier.
+    S-02 and S-03 share wave 2; S-02 has the lower id, so S-03 waits."""
+    gh = Tracker()
+    result = _overlapping(tmp_path, gh, {"S-02": ["S-03"], "S-03": ["S-02"]})
+    num = {c["key"]: c["number"] for c in result["created"]}
+    assert gh.issues[num["S-03"]]["blocked_by"] == {num["S-01"], num["S-02"]}
+    assert gh.issues[num["S-02"]]["blocked_by"] == {num["S-01"]}
+    block = gh.issues[num["S-03"]]["body"].split("```json")[-1].split("```")[0]
+    assert '"S-02"' in block.split('"blocked_by"')[1].split("]")[0]
+    assert '"S-02": "overlap"' in block
+
+
+def test_a_shared_file_is_a_chain_not_a_clique(tmp_path):
+    """Per shared file, each unit waits only on the one just before it (wave,
+    then id): the same order, transitively, in N-1 links instead of N²/2 --
+    DARK would otherwise put up to 71 blockers on one issue."""
+    keys = ["S-01-T", "S-01", "S-02", "S-03", "S-04"]
+    edges = {"S-01": ("S-01-T",), "S-02": ("S-01",), "S-03": ("S-01",), "S-04": ("S-01",)}
+    sharing = ["S-02", "S-03", "S-04"]
+
+    def fetch(k):
+        unit = payload(k, edges.get(k, ()))
+        if k in sharing:
+            unit["overlap"] = [o for o in sharing if o != k]
+            unit["file_scope"] = {"shared.py": [{"id": o, "title": o, "unit": o}
+                                                for o in sharing if o != k]}
+        return unit
+
+    gh = Tracker()
+    result = ship(tmp_path, gh, order=keys, edges=edges,
+                  waves=[["S-01-T"], ["S-01"], sharing], fetch=fetch)
+    num = {c["key"]: c["number"] for c in result["created"]}
+    assert gh.issues[num["S-04"]]["blocked_by"] == {num["S-01"], num["S-03"]}
+    assert gh.issues[num["S-03"]]["blocked_by"] == {num["S-01"], num["S-02"]}
+
+
+def test_no_cycle_from_overlap(tmp_path):
+    """An overlap order runs from an earlier (wave, id) to a later one, as
+    every projected edge does, so no loop is possible; an overlap that is
+    already an edge adds nothing."""
+    gh = Tracker()
+    result = _overlapping(tmp_path, gh, {"S-01": ["S-02", "S-03"], "S-02": ["S-01", "S-03"],
+                                         "S-03": ["S-01", "S-02"]})
+    num = {c["key"]: c["number"] for c in result["created"]}
+    assert result["dropped_orders"] == []
+    assert gh.issues[num["S-01"]]["blocked_by"] == {num["S-01-T"]}
+    pairs = {(b, a) for b, i in num.items() for a, j in num.items()
+             if j in gh.issues[i]["blocked_by"]}
+    assert not any((a, b) in pairs for b, a in pairs), "never both directions"
+
+
 # -- MS-64b: a follow-up re-blocks only dependents whose text moved -------------
 
 
