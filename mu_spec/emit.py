@@ -650,6 +650,14 @@ _V4 = "4:"
 # unchanged contract (DARK S-260-T, S-263-T, S-315-T). A V4 record is compared
 # through the closed issue's own text, so nothing settled moves because of it.
 _V5 = "5:"
+# V6 (MS-64, S-Q6) masks the lines inside the contract that are rendered or
+# names-only rather than asked for: `Imports:` (names re-render when a name
+# upstream is renamed) and `File:`/`Module:` path lines (re-rendered from the
+# module map). The write set stays in (V4). A V5 record is compared through
+# the issue's own text, so the version change opens no follow-up.
+_V6 = "6:"
+_MASKED_LINE = re.compile(
+    r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(?:Imports|Files?|Module)(?:\*\*)?[ \t]*:.*$", re.M)
 _WRITE_PATH = re.compile(r"^- `([^`]+)`$", re.M)
 
 
@@ -670,7 +678,14 @@ def contract_of(body: str) -> str:
     labels -- is not in it, so a closed issue whose context moved stays
     settled and one whose contract moved gets a follow-up. The write set is
     in it (V4): a file the unit did not own when it merged is unmet work.
-    Its entries are a set (V5): a renumber that reorders them is no change."""
+    Its entries are a set (V5): a renumber that reorders them is no change.
+    Imports and path lines are masked (V6)."""
+    return _V6 + hashlib.sha256(
+        "\n".join(_entry_digests(body, masked=True) + _write_paths(body)).encode()).hexdigest()
+
+
+def _contract_v5(body: str) -> str:
+    """The fingerprint records held before V6: nothing masked but ids."""
     return _V5 + hashlib.sha256(
         "\n".join(_entry_digests(body) + _write_paths(body)).encode()).hexdigest()
 
@@ -681,12 +696,14 @@ def _write_paths(body: str) -> list[str]:
     return sorted(_WRITE_PATH.findall(rest.split("\n## ", 1)[0])) if found else []
 
 
-def _entry_digests(body: str) -> list[str]:
+def _entry_digests(body: str, masked: bool = False) -> list[str]:
     """The contract as what precedes its first entry, then each entry's
     masked digest, sorted."""
     text = (body or "").replace("\r\n", "\n")
     _, found, rest = text.partition("## Contract")
     section = strip_provenance(rest.split(_AFTER_CONTRACT, 1)[0]) if found else ""
+    if masked:
+        section = _MASKED_LINE.sub("", section)
     parts = _ENTRY_HEAD.split(section)
     return [_digest(parts[0])] + sorted(_digest(parts[i + 1]) for i in range(1, len(parts) - 1, 2))
 
@@ -814,8 +831,12 @@ def _contract_moved(recorded: "str | None", issue_body: str, ticket_body: str) -
     of fingerprint is not mistaken for a change of contract. Whatever the
     record, a contract whose entries are the same set as the closed issue's
     is not moved (M25): a renumber reorders them and asks for nothing."""
-    if recorded and recorded.startswith(_V5):
+    if recorded and recorded.startswith(_V6):
         return recorded != contract_of(ticket_body)
+    if recorded and recorded.startswith(_V5):
+        if recorded == _contract_v5(ticket_body):
+            return False
+        return not issue_body or contract_of(issue_body) != contract_of(ticket_body)
     if recorded and recorded.startswith(_V4):
         if recorded == _contract_v4(ticket_body):
             return False
