@@ -1755,11 +1755,16 @@ def _short(reply: dict, body: dict | None) -> dict:
 
 
 def handle(method: str, raw_path: str, *args, counters: "Counters | None" = None,
-           **kwargs) -> tuple[int, str, str]:
-    """Resolve one request (see `_handle_logged`), counted per tool (MS-72).
+           telemetry=None, **kwargs) -> tuple[int, str, str]:
+    """Resolve one request (see `_handle_logged`), counted per tool (MS-72)
+    and, for a manifest tool, shipped to the log unit (MS-73, `telemetry`).
     `caller`/`actor` on a read is accepted and never checked (D26)."""
     counters = counters if counters is not None else _COUNTERS
     started = time.perf_counter()
+    return _counted(method, raw_path, args, kwargs, counters, telemetry, started)
+
+
+def _counted(method, raw_path, args, kwargs, counters, telemetry, started):
     out = _handle_logged(method, raw_path, *args, **kwargs)
     if method == "GET" and urlparse(raw_path).path.rstrip("/") == "/stats" and out[0] == 200:
         reply = json.loads(out[2])
@@ -1767,9 +1772,21 @@ def handle(method: str, raw_path: str, *args, counters: "Counters | None" = None
         reply["metrics"]["log_dropped"] = counters.log_dropped
         out = (out[0], out[1], json.dumps(reply))
     try:
-        counters.record(_tool_of(method, raw_path), len(out[2].encode("utf-8")),
-                        (time.perf_counter() - started) * 1000)
-    except Exception:  # noqa: BLE001 -- counting never breaks a request
+        tool = _tool_of(method, raw_path)
+        size, ms = len(out[2].encode("utf-8")), (time.perf_counter() - started) * 1000
+        counters.record(tool, size, ms)
+        if telemetry is not None and tool in {name for _m, _p, name in _TOOL_PATHS}:
+            # Manifest tools only (section 4 item 16): a dashboard refresh is ~16 calls.
+            query = {k: v[0] for k, v in parse_qs(urlparse(raw_path).query).items()}
+            body = (args[2] if len(args) > 2 else kwargs.get("body")) or {}
+            params = body if method == "POST" else query
+            caller = (query.get("caller") or query.get("actor")
+                      or (body.get("actor") if isinstance(body, dict) else None)
+                      or kwargs.get("actor"))
+            telemetry.record(tool=tool, project=_route_of(method, raw_path)[1].get("project", ""),
+                             caller=caller, status=out[0], latency_ms=ms, reply_bytes=size,
+                             params=params if isinstance(params, dict) else {})
+    except Exception:  # noqa: BLE001 -- counting and shipping never break a request
         pass
     return out
 
@@ -2352,7 +2369,7 @@ def _handle(
 
 
 def build_handler(
-    store: ProjectStore, prompts_dir: Path
+    store: ProjectStore, prompts_dir: Path, telemetry=None
 ) -> type[BaseHTTPRequestHandler]:
     # One registry per server, closed over rather than module-level: process
     # state, created where the process is, and substitutable in a test. An
@@ -2396,6 +2413,7 @@ def build_handler(
                     return
             status, content_type, body = handle(
                 method, self.path, store, prompts_dir, payload, runs=runs, warm=_background,
+                telemetry=telemetry,
                 identity_client=github_client(), drafts=drafts,
                 actor=self.headers.get("X-Actor"),
             )
@@ -2442,11 +2460,15 @@ class _ExclusiveServer(ThreadingHTTPServer):
 
 
 def make_server(
-    host: str, port: int, store: ProjectStore, prompts_dir: Path
+    host: str, port: int, store: ProjectStore, prompts_dir: Path, telemetry=None
 ) -> ThreadingHTTPServer:
     """Bound and ready. Raises OSError when the port is taken."""
-    return _ExclusiveServer((host, port), build_handler(store, prompts_dir))
+    return _ExclusiveServer((host, port), build_handler(store, prompts_dir, telemetry))
 
 
 def serve(host: str, port: int, store: ProjectStore, prompts_dir: Path) -> None:
-    make_server(host, port, store, prompts_dir).serve_forever()
+    # MS-73: peers.json is the gateway's, written into this unit's directory.
+    from mu_spec.telemetry import Shipper
+
+    shipper = Shipper(Path("peers.json"), counters=_COUNTERS)
+    make_server(host, port, store, prompts_dir, shipper).serve_forever()
