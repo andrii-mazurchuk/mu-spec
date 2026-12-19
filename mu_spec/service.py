@@ -134,6 +134,66 @@ class ServiceError(ValueError):
     the graph. Carries a message meant to be read by whoever called."""
 
 
+class StatusError(ServiceError):
+    """A caller error that is not a 400: the status and any fields the
+    caller needs to act (a used draft names the ids it created)."""
+
+    def __init__(self, message: str, status: int, **extra: Any) -> None:
+        super().__init__(message)
+        self.status = status
+        self.extra = extra
+
+
+class Drafts:
+    """MS-34 (C-Q8, D5): dry-run bodies kept for a later commit by id. One
+    per process, in memory under a lock; a restart forgets them. Single
+    use: a committed draft answers 409 with what it created, so a timed-out
+    commit is never retried blind. The clock is the caller's."""
+
+    TTL = 3600.0
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._items: dict[str, dict] = {}
+
+    def put(self, project: str, body: dict, now: float) -> str:
+        import secrets
+
+        with self._lock:
+            self._items = {k: v for k, v in self._items.items()
+                           if now <= v["expires"] or v["created"] is not None}
+            draft = "d-" + secrets.token_hex(4)
+            self._items[draft] = {"project": project, "body": dict(body),
+                                  "expires": now + self.TTL, "created": None, "busy": False}
+            return draft
+
+    def take(self, draft: str, project: str, now: float) -> dict:
+        with self._lock:
+            item = self._items.get(draft)
+            if item is not None and item["project"] == project and item["created"] is not None:
+                raise StatusError(
+                    f"draft {draft} was already committed -- it created "
+                    f"{', '.join(item['created'])}; do not send it again", 409,
+                    created=item["created"])
+            if item is None or item["project"] != project or now > item["expires"]:
+                raise StatusError(f"draft {draft} is unknown or expired -- send the body", 410)
+            if item["busy"]:
+                raise StatusError(f"draft {draft} is being committed right now", 409)
+            item["busy"] = True
+            return dict(item["body"])
+
+    def finish(self, draft: str, created: list[str] | None) -> None:
+        with self._lock:
+            item = self._items.get(draft)
+            if item is not None:
+                item["busy"] = False
+                if created is not None:
+                    item["created"] = created
+
+
+DRAFT_EXTRAS = ("closes_issue", "idempotency_key", "full", "actor")
+
+
 # -- helpers ----------------------------------------------------------------
 
 
@@ -573,9 +633,17 @@ def submit_amendment(
     now_fn: Callable[[], float] = time.time,
     issues: IssueLog | None = None,
     actor: str = "unknown",
+    drafts: Drafts | None = None,
 ) -> dict:
+    if body.get("draft") is not None:
+        return _commit_draft(store, inbox, project, body, events, now_fn, issues, actor, drafts)
     if body.get("dry_run") is True:
-        return preview_amendment(store, inbox, project, body, issues, now_fn)
+        result = preview_amendment(store, inbox, project, body, issues, now_fn)
+        # MS-34: an admitted preview can be committed by id, re-gated then.
+        if drafts is not None and result.get("admitted"):
+            result["draft"] = drafts.put(
+                project, {k: v for k, v in body.items() if k != "dry_run"}, now_fn())
+        return result
     # Read, decide and write under the store lock, so a cut taken meanwhile
     # sees the graph before this amendment or after it -- never the entries
     # landed and the modules still on the retired ids (M14).
@@ -673,6 +741,29 @@ def _amendment_hints(store: ProjectStore, issues: Any, project: str,
                         "detail": f"its default read would be reduced: {parts} -- split the entry "
                                   "(one contract per S) or narrow what it pulls in"})
     return out
+
+
+def _commit_draft(store, inbox, project, body, events, now_fn, issues, actor, drafts) -> dict:
+    """Commit a dry run by its draft id: every gate re-runs against the
+    graph as it is now and ids are re-allocated. A refused commit leaves
+    the draft usable; an admitted one spends it."""
+    extra = sorted(set(body) - {"draft", *DRAFT_EXTRAS})
+    if extra:
+        raise ServiceError(
+            f"a commit by draft takes only 'draft' and {list(DRAFT_EXTRAS)}; got {extra}. "
+            "To change the entries, send the body")
+    draft = str(body["draft"])
+    if drafts is None:
+        raise StatusError(f"draft {draft} is unknown or expired -- send the body", 410)
+    stored = drafts.take(draft, project, now_fn())
+    merged = {**stored, **{k: body[k] for k in DRAFT_EXTRAS if k in body}}
+    try:
+        result = submit_amendment(store, inbox, project, merged, events, now_fn, issues, actor)
+    except Exception:
+        drafts.finish(draft, None)
+        raise
+    drafts.finish(draft, result.get("created") if result.get("admitted") else None)
+    return result
 
 
 class _ReadOnly:

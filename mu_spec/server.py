@@ -346,6 +346,12 @@ def _tools() -> list[dict[str, Any]]:
             "tests of every entry depending, at any distance, on what a "
             "supersession retires: their fixtures may assert what you "
             "removed, so read them before the cut. "
+            "**Commit a preview by its draft**: an admitted dry run returns "
+            "`draft`; send `{draft}` (plus only closes_issue, "
+            "idempotency_key, full or actor) instead of the body. Every gate "
+            "re-runs against the graph as it is now and ids are re-allocated; "
+            "a used draft answers 409 naming what it created (never resend), "
+            "an unknown or expired one (~1 h) 410 -- send the body. "
             "**Preview first**: send the same body with `dry_run: true` and "
             "you get exactly what this call would answer -- created ids, "
             "blast_radius, restate_or_keep, dependents_stranded, "
@@ -372,11 +378,13 @@ def _tools() -> list[dict[str, Any]]:
                 "in_response_to": s,
                 "entries": {"type": "array", "items": {"type": "object"}},
                 "dry_run": {"type": "boolean"},
+                "draft": s,
                 "idempotency_key": s,
                 "full": {"type": "boolean"},
                 "closes_issue": {"type": "boolean"},
             },
-            ("project", "in_response_to", "entries"),
+            # in_response_to and entries are required unless `draft` is sent.
+            ("project",),
         ),
         tool(
             "split_slice",
@@ -1610,6 +1618,7 @@ def handle(
     identity_client=None,
     sha_fn: Callable[[], str | None] = git_sha,
     actor: str | None = None,
+    drafts: "service.Drafts | None" = None,
 ) -> tuple[int, str, str]:
     """Resolve one request to (status, content_type, body).
 
@@ -1635,7 +1644,7 @@ def handle(
         actor or "unknown"
     )
     args = (method, raw_path, store, prompts_dir, body, now_fn, inbox, issues,
-            events, runs, emit_client, identity_client, sha_fn, who)
+            events, runs, emit_client, identity_client, sha_fn, who, drafts)
     if method != "POST":
         return _handle(*args)
 
@@ -1718,6 +1727,7 @@ def _handle(
     identity_client,
     sha_fn: Callable[[], str | None],
     actor: str,
+    drafts: "service.Drafts | None" = None,
 ) -> tuple[int, str, str]:
     parsed = urlparse(raw_path)
     # Identifiers are ASCII now and need no encoding. The old U+00B7
@@ -1958,7 +1968,7 @@ def _handle(
 
         if name == "amendment":
             result = service.submit_amendment(
-                store, inbox, project, body, events, now_fn, issues, actor
+                store, inbox, project, body, events, now_fn, issues, actor, drafts
             )
             # A preview succeeded whatever it found; `admitted` says what the
             # commit would do.
@@ -2149,7 +2159,9 @@ def _handle(
         # A caller error, reported as one. Distinct from the degrade-quietly
         # rule that governs optional inputs: a malformed write must never be
         # half-accepted, because a half-accepted write is how the graph rots.
-        return 400, JSON, json.dumps({"error": str(exc)})
+        # A few carry their own status (a used draft 409, a gone one 410).
+        return (getattr(exc, "status", 400), JSON,
+                json.dumps({"error": str(exc), **getattr(exc, "extra", {})}))
 
     return 500, JSON, json.dumps({"error": "unrouted"})
 
@@ -2162,6 +2174,8 @@ def build_handler(
     # emission is a job of several minutes, so it runs in a thread and this is
     # what a later request reads its progress from.
     runs = emitting.Runs()
+    # MS-34: drafts are process state too, beside the run registry.
+    drafts = service.Drafts()
 
     # One client for this process, beside the run registry and for the same
     # reason: process state, created where the process is. It remembers the
@@ -2197,7 +2211,7 @@ def build_handler(
                     return
             status, content_type, body = handle(
                 method, self.path, store, prompts_dir, payload, runs=runs,
-                identity_client=github_client(),
+                identity_client=github_client(), drafts=drafts,
                 actor=self.headers.get("X-Actor"),
             )
             self._write(status, content_type, body)
