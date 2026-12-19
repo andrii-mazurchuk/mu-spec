@@ -585,6 +585,36 @@ def submit_amendment(
         )
 
 
+def _amendment_hints(store: ProjectStore, issues: Any, project: str,
+                     staged: list[Entry], after: Graph) -> list[dict]:
+    """MS-23: body hints for each new entry, then the read-size hint
+    (grilling Q11): the default author read of every entry the amendment
+    touches -- the new entries, their parents, their dependencies -- and
+    any that would come back `reduced`. A fresh corpus must have none."""
+    out = []
+    for entry in staged:
+        parents = [after.get(p).body for p in entry.derives_from if after.get(p) is not None]
+        for kind, detail in bodies.hints(entry.body, entry.id.layer, parents):
+            out.append({"id": str(entry.id), "kind": kind, "detail": detail})
+    touched: list[Identifier] = []
+    for entry in staged:
+        for ident in (entry.id, *entry.derives_from, *entry.depends_on):
+            if ident not in touched and ident in after:
+                touched.append(ident)
+    log = issues if isinstance(issues, IssueLog) else None
+    for ident in touched:
+        try:
+            reduced = get_context(store, log, project, {"ids": str(ident)}).get("reduced")
+        except ServiceError:
+            continue
+        if reduced:
+            parts = ", ".join(f"{k} {v['asked']}->{v['given']} ({v['count']})" for k, v in reduced.items())
+            out.append({"id": str(ident), "kind": "read_size",
+                        "detail": f"its default read would be reduced: {parts} -- split the entry "
+                                  "(one contract per S) or narrow what it pulls in"})
+    return out
+
+
 class _ReadOnly:
     """An inbox or issue log a dry run may read and never write: the one
     write the amendment path makes to either is `record_produced`."""
@@ -1145,6 +1175,7 @@ def _submit_amendment(
     after = store.load_graph(project)
     after_manifest = store.load_manifest(project)
     retired = [str(e.supersedes) for e in staged if e.supersedes is not None]
+    hints = _amendment_hints(store, issues, project, staged, after)
     if events is not None:
         events.record(
             lc.DERIVATION,
@@ -1180,6 +1211,8 @@ def _submit_amendment(
         # Soft caps passed: reported, never refused (MS-20).
         "caps": [{"id": str(allocated[p]), **row}
                  for p, rows in enumerate(soft_caps) for row in rows],
+        # Report-only (MS-23): never refuses, never touches the verdict.
+        "hints": hints,
         # What this amendment stranded by retiring something. Each of these
         # must be re-derived; until then the graph is unsound and no work
         # package will be issued.

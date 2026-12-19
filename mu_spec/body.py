@@ -259,6 +259,54 @@ def cap_check(layer: str, title: str, body: str, purpose: str) -> tuple[list[str
     return refusals, soft
 
 
+_ISSUE_REF = re.compile(r"\biss-\d+\b")
+_WORDS = re.compile(r"[A-Za-z0-9_]+")
+
+
+def _prose(body: str) -> str:
+    """The body outside its fences, without the Imports line."""
+    pieces = _FENCE_SPLIT.split(body or "")[0::2]
+    return "\n".join(line for line in "\n".join(pieces).splitlines()
+                     if not line.strip().startswith(IMPORTS))
+
+
+def _grams(text: str, n: int = 8) -> set:
+    w = _WORDS.findall(text.lower())
+    return {tuple(w[i:i + n]) for i in range(len(w) - n + 1)}
+
+
+def hints(body: str, layer: str, parent_bodies: list[str]) -> list[tuple[str, str]]:
+    """MS-23: report-only hints on a new body -- structural facts mu-spec
+    already holds (E-Q11, D27), repair history (E-Q16), more than one
+    contract in an S, and restating the parent (grilling Q6/Q12). Each is
+    (kind, detail); none ever refuses."""
+    body = body or ""
+    prose = _prose(body)
+    out: list[tuple[str, str]] = []
+    if layer == TEST and any(l.strip().startswith("File:") for l in body.splitlines()):
+        out.append(("file_line", "the test's file is rendered from the module map -- drop the `File:` line"))
+    ids = _unique(c for c in (_canonical(m.group(0)) for m in _ID.finditer(prose) if not quoted(m)) if c)
+    if ids:
+        out.append(("structural_id", f"the body cites {', '.join(ids)} -- edges hold ids; name the thing instead"))
+    if layer in (SPEC, TEST):
+        paths = _unique(m.group(0) for m in _PATH.finditer(prose))
+        if paths:
+            out.append(("module_path", f"{', '.join(paths)} -- module paths are rendered from the module map"))
+    if _PROVENANCE.search(body) or _ISSUE_REF.search(prose):
+        out.append(("provenance", "repair history in the body -- the lifecycle log keeps it; drop it"))
+    fences = len(_FENCE_SPLIT.findall(body)) // 2
+    if layer == SPEC and fences > 1:
+        out.append(("definitions", f"{fences} code fences -- one contract per S; split if these are separate"))
+    forced = any(l.strip().lower().startswith("forced by") for l in body.splitlines())
+    mine = _grams(prose)
+    overlap = max((len(mine & _grams(p)) / len(mine) for p in parent_bodies), default=0) if mine else 0
+    if forced or overlap > 0.3:
+        out.append(("restated_parent",
+                    "restates its parent" + (f" ({overlap:.0%} of its 8-word runs)" if overlap > 0.3 else "")
+                    + " -- state only what is new; readers get the parent"))
+    return out
+
+
 def interface_text(body: str, layer: str) -> str:
     """The interface of an entry in any language (E-Q6, D7). For S and T:
     the `Imports:`/`Errors:` lines and every code fence verbatim, fence lines
