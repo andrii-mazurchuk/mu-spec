@@ -551,6 +551,58 @@ def test_stripping_provenance_is_not_a_contract_change():
     assert not _contract_moved(recorded, old, draw(with_line).body)
 
 
+# -- MS-64: contract fingerprint V6 ---------------------------------------------
+
+
+def _drawn(body, eid="S-01"):
+    from mu_spec.render import render as draw
+
+    return draw({**payload("S-01"), "entries": [{"id": eid, "title": "t", "body": body}]}).body
+
+
+def test_reaffirmed_entry_no_follow_up():
+    """MS-38 reaffirm writes the same body under a new id: masked, the
+    contract is unchanged (S-Q5)."""
+    from mu_spec.emit import _contract_moved, contract_of
+
+    old, new = _drawn("Build the index.", "S-01"), _drawn("Build the index.", "S-07")
+    assert not _contract_moved(contract_of(old), old, new)
+
+
+def test_imports_and_rendered_paths_are_not_contract():
+    """V6 masks names-only Imports and path lines inside the contract: a
+    rename upstream or a module re-map re-renders them and asks for nothing
+    new. The write set (V4, M26) still counts."""
+    from mu_spec.emit import _contract_moved, contract_of
+
+    old = _drawn("Build the index.\n\nImports: Store, Clock\n\nFile: src/a.py")
+    new = _drawn("Build the index.\n\nImports: Store, Clock, Log\n\nFile: src/b.py")
+    assert contract_of(old).startswith("6:")
+    assert contract_of(old) == contract_of(new)
+    assert not _contract_moved(contract_of(old), old, new)
+    assert _contract_moved(contract_of(old), old, _drawn("Build the index twice."))
+
+
+def test_v5_recorded_issue_compares_through_its_text():
+    """A V5 record is read through the issue's own text under V6, so the
+    version change itself never opens a follow-up."""
+    from mu_spec.emit import _contract_moved, _contract_v5
+
+    old = _drawn("Build the index.\n\nImports: Store")
+    new = _drawn("Build the index.\n\nImports: Store, Log")
+    assert _contract_v5(old) != _contract_v5(new)
+    assert not _contract_moved(_contract_v5(old), old, new)
+    assert _contract_moved(_contract_v5(old), old, _drawn("Build the index twice."))
+
+
+def test_v4_recorded_issue_compares_v4():
+    from mu_spec.emit import _contract_moved, _contract_v4
+
+    old = _drawn("Build the index.")
+    assert not _contract_moved(_contract_v4(old), old, old)
+    assert _contract_moved(_contract_v4(old), old, _drawn("Build the index twice."))
+
+
 # -- tracking a run in flight -----------------------------------------------
 
 
