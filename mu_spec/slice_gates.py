@@ -160,6 +160,16 @@ def _module_files(dotted: str) -> tuple[str, str]:
     return f"{base}.py", f"{base}/__init__.py"
 
 
+def entry_slice(graph: Graph, manifest: Manifest, i: Identifier) -> str | None:
+    """The slice an entry is read in. A test entry is in no slice's membership
+    (slices own B/A/S writes); it is read in the slice of the contract it
+    judges (MS-91). Ownership checks keep using `manifest.slice_of`."""
+    if i.layer == TEST:
+        parents = graph.parents(i)
+        return manifest.slice_of(parents[0]) if parents else None
+    return manifest.slice_of(i)
+
+
 def module_gates(
     manifest: Manifest, graph: Graph, read: Reader = strict_imports
 ) -> list[Finding]:
@@ -194,11 +204,7 @@ def module_gates(
     live = {i for ids in manifest.modules.values() for i in ids if i in graph}
 
     def slice_of(i: Identifier) -> str | None:
-        # A test entry's slice is the slice of the contract it judges.
-        if i.layer == TEST:
-            parents = graph.parents(i)
-            return manifest.slice_of(parents[0]) if parents else None
-        return manifest.slice_of(i)
+        return entry_slice(graph, manifest, i)
 
     for path, ids in sorted(manifest.modules.items()):
         owners: dict[str, list[Identifier]] = {}
