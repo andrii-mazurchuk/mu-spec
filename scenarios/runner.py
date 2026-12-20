@@ -218,7 +218,7 @@ def run_one(spec: dict, github: str = "fake", results: Path | None = None) -> di
         over = [k for k, cap in budget.items() if metrics.get(k) is not None and metrics[k] > cap]
         verdict = "fail" if not all(c["ok"] for c in checks) else ("over_budget" if over else "pass")
         record.update(verdict=verdict, assertions=checks, metrics=metrics,
-                      refs={"repo": repo, "over_budget": over})
+                      refs={"repo": repo, "over_budget": over, "pin": _pin_state(spec)})
         return record
     except Exception as exc:  # a scenario that crashes is a fail with its reason, never a lost run
         record.update(verdict="fail", reason=f"{type(exc).__name__}: {exc}", assertions=[],
@@ -249,11 +249,22 @@ def _pins_unmet(spec: dict) -> str | None:
     """A scenario names the commit it needs; running it on code without that
     commit would test something else."""
     need = (spec.get("requires") or {}).get("mu_spec")
-    if not need:
+    if not need or _ancestor(need) is not False:
         return None
-    ok = subprocess.run(["git", "-C", str(CHECKOUT), "merge-base", "--is-ancestor", need, "HEAD"],
-                        capture_output=True).returncode == 0
-    return None if ok else f"needs mu-spec {need[:12]}, which HEAD does not contain"
+    return f"needs mu-spec {need[:12]}, which HEAD does not contain"
+
+
+def _pin_state(spec: dict) -> str | None:
+    need = (spec.get("requires") or {}).get("mu_spec")
+    return None if not need else {True: "verified", None: "unverified"}.get(_ancestor(need), "unmet")
+
+
+def _ancestor(sha: str) -> "bool | None":
+    """True / False when git can tell; None when it cannot (a shallow clone,
+    an unknown object): then the run goes ahead, its pin marked unverified."""
+    code = subprocess.run(["git", "-C", str(CHECKOUT), "merge-base", "--is-ancestor", sha, "HEAD"],
+                          capture_output=True).returncode
+    return {0: True, 1: False}.get(code)
 
 
 # -- reading results ----------------------------------------------------------
