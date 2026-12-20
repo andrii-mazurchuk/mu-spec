@@ -400,14 +400,13 @@ consumer's parser ignores unknown fields.
    agent have no access.
 
 **Added 2026-12 (phase 6). Confirmed by forge 2026-12-20, against forge c378b02.** Items
-7, 8 and 10 are confirmed but **not built on forge's side yet** (forge build pending
-Andrey's go); 7 and 10 must land before forge admits from the first Ship after the
-phase-6 deploy.
+7 and 10 are **live on forge** since 2026-12-20 12:27Z (forge 4609e68, code_sha
+11c283f5c1d9); 8 is still pending, with forge's source-contract work.
 
 7. **Skip an issue carrying `mu-spec:editing`** (S-Q10). Ship is rewriting it; admit it
-   once the label is gone. *Forge build pending:* today forge holds only issues updated
-   in the last 300 s, which misses a hold a killed Ship left behind. Forge reads the
-   label off the issue itself, never through search (GitHub's label search lags).
+   once the label is gone. *Live* (forge 4609e68): an issue carrying the label is held
+   whenever it was updated, so a hold a killed Ship left behind is honoured. Forge reads
+   the label off the issue itself, never through search (GitHub's label search lags).
 8. **Developer suspension label** (D30, D31). A developer agent that finds work it holds
    is affected by a semantic issue (`get_holds`, MS-59) suspends those issues itself with
    **its own** label, never `mu-spec:editing`. Ship strips only labels it added.
@@ -418,8 +417,8 @@ phase-6 deploy.
    `blocked_by` keys only and ignores `order`, so Ship lists every `merge` and `overlap`
    blocker in `blocked_by` too (`render._blocked_by`).
 10. **Test parts** `S-n-T1`, `S-n-T2`… are test units like `S-n-T`; an implementation
-    waits on every part. *Admission is live.* *Forge build pending:* two forge helpers
-    still match the suffix `-T` exactly, so roles don't see a part's test files.
+    waits on every part. *Live* (forge 4609e68): `-T<n>` parts are test units in the
+    anchor alias and in `scoped_tests`, so roles see a part's test files.
 11. **The key rule: the newest issue per key** (forge's choice (b), what forge already
     does). A blocker key is done when the issue with the highest `cut_seq` carrying it is
     closed `completed`; a merged original does not satisfy a key whose follow-up is open.
