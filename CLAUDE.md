@@ -257,6 +257,27 @@ rebuilds the dashboard from `app/` with bun and fails if the committed
 The page is the only non-Python part of the repo; Python stays stdlib-only. No linter or
 formatter is configured — don't add one unprompted.
 
+## Testing costs money: budget is the constraint (Andrey, 2026-12-20)
+
+mu-spec's biggest problem is testing. A full end-to-end derivation is slow and
+expensive. Measured on the local driver's run records:
+- arcanum: 381 sessions, $278, about 20 h wall clock;
+- porchlight-v2: 323 sessions, $278, about 19 h;
+- repair rounds took 60–63% of both.
+A full run can eat all of Andrey's Claude usage limits and still not finish.
+
+- **Cheapest bounded test first.** Order the tiers: T0 ($0) → T1 (one role on a
+  frozen input, capped per session) → T2 (one carved slice) → T3 (full run, only
+  before a big release). Never run an end-to-end derivation to answer a question
+  that a smaller tier can answer.
+- **Every model run has a hard cap**: the pu session type's `max_budget_usd` and
+  timeout, and a scenario budget. Over budget is a fail.
+- **Every run answers the two questions:** did the change make spec derivation
+  (1) cheaper (dollars and tokens) and (2) faster (wall clock)? Record both,
+  against a baseline.
+- Mine the existing run records (`C:\agents\teams\spec\state\<project>\runs`) for
+  $0 before you pay for new runs.
+
 ## Working style here
 
 - **Test-first for anything non-trivial.** Write the failing test, watch it
