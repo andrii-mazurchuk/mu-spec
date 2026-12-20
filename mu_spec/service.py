@@ -77,6 +77,7 @@ from mu_spec.slice_gates import (
     BAD_MODULE_IMPORT,
     SPLIT_OWNERSHIP,
     UNDECLARED_PATH,
+    entry_slice,
     module_gates,
     no_module,
     slice_gates,
@@ -1643,7 +1644,7 @@ def _header(entry: Entry, graph: Graph, manifest: Manifest) -> dict:
     header = {
         "id": str(entry.id),
         "title": entry.display_title,
-        "slice": manifest.slice_of(entry.id),
+        "slice": entry_slice(graph, manifest, entry.id),
         "layer": entry.id.layer_name,
         "derives_from": [str(i) for i in entry.derives_from],
         "depends_on": [str(i) for i in entry.depends_on],
@@ -1894,7 +1895,7 @@ def get_context(
         slices: dict[str, int] = {}
         for entry in live:
             layers[entry.id.layer_name] = layers.get(entry.id.layer_name, 0) + 1
-            owner = manifest.slice_of(entry.id)
+            owner = entry_slice(graph, manifest, entry.id)
             if owner:
                 slices[owner] = slices.get(owner, 0) + 1
         return {
@@ -1940,7 +1941,7 @@ def get_context(
         for entry in live:
             if layer and entry.id.layer != layer:
                 continue
-            if slice_name and manifest.slice_of(entry.id) != slice_name:
+            if slice_name and entry_slice(graph, manifest, entry.id) != slice_name:
                 continue
             items.append((entry.id, {}))
 
@@ -2425,7 +2426,7 @@ def check_gates(store: ProjectStore, project: str, query: dict | None = None) ->
         if scope in ALL_LAYERS:
             keep = lambda f: f["id"].startswith(scope)  # noqa: E731
         elif scope in manifest.slices:
-            keep = lambda f: manifest.slice_of(parse(f["id"])) == scope  # noqa: E731
+            keep = lambda f: entry_slice(graph, manifest, parse(f["id"])) == scope  # noqa: E731
             report["slice_findings"] = [f for f in report["slice_findings"] if f["slice"] == scope]
         else:
             raise ServiceError(f"'scope' must be a layer {ALL_LAYERS} or a slice: {sorted(manifest.slices)}")
