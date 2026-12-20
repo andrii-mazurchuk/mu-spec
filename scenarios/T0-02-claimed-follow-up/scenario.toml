@@ -1,0 +1,17 @@
+id = "T0-02"
+version = 1
+tier = 0
+requires = { mu_spec = "17d906f93e56b1dfef92e1d8ba38409a87e521a4" }
+status = "active"
+edge_case = "A claimed issue whose contract moves gets a follow-up; the claimed issue is never edited."
+fixture = { builder = "synthetic" }
+
+[expect]
+"moved.counts.follow_ups" = 1
+"moved.follow_ups.0.key" = "S-02-T"
+"moved.counts.failed" = 0
+"facts.claimed_untouched" = true
+"facts.follow_up_of_claimed" = true
+
+[budget]
+wall_s = 60

@@ -1,0 +1,18 @@
+id = "T0-04"
+version = 1
+tier = 0
+requires = { mu_spec = "17d906f93e56b1dfef92e1d8ba38409a87e521a4" }
+status = "active"
+edge_case = "A superseded S under lineage keys keeps its unit and issue: tests repointed (MS-31), the open issue edited in place."
+fixture = { builder = "synthetic" }
+
+[expect]
+"moved.counts.created" = 0
+"moved.counts.withdrawn" = 0
+"moved.counts.failed" = 0
+"facts.same_issue" = true
+"facts.restated" = []  # interface kept: the tests were repointed, nothing stranded
+"facts.edited_keys" = { contains = "S-05" }
+
+[budget]
+wall_s = 60

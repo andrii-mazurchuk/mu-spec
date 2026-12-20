@@ -1,0 +1,15 @@
+id = "T0-08"
+version = 1
+tier = 0
+requires = { mu_spec = "17d906f93e56b1dfef92e1d8ba38409a87e521a4" }
+status = "active"
+edge_case = "MS-64b positive: a dependent whose own text moved in the same cut is re-blocked onto its blocker's follow-up."
+fixture = { builder = "synthetic" }
+
+[expect]
+"moved.counts.failed" = 0
+"facts.dependent_on_follow_up" = true
+"facts.dependent_off_merged" = true
+
+[budget]
+wall_s = 60

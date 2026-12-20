@@ -1,0 +1,18 @@
+id = "T0-09"
+version = 1
+tier = 0
+requires = { mu_spec = "17d906f93e56b1dfef92e1d8ba38409a87e521a4" }
+status = "active"
+edge_case = "An entry from before today's caps serves unchanged; superseding it verbatim is refused, a compliant restatement admitted."
+# The node's dark store as pulled 12-19 (dark + issues.jsonl), registered with
+# `python -m scenarios fixture add <dir>`. Not in git and not in CI: on demand.
+fixture = { sha256 = "33eb546cdd22b0d0f1a92734501b212c70703f5d3d0bcd3702bce48dec28e912", project = "dark" }
+
+[expect]
+"facts.old_served" = true
+"facts.verbatim_status" = 400
+"facts.verbatim_names_caps" = true
+"facts.compliant_admitted" = true
+
+[budget]
+wall_s = 120

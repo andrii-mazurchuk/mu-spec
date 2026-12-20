@@ -1,0 +1,20 @@
+id = "T0-06"
+version = 1
+tier = 0
+requires = { mu_spec = "17d906f93e56b1dfef92e1d8ba38409a87e521a4" }
+status = "active"
+edge_case = "A Ship killed right after a hold: GET /emit shows the hold; the next Ship resumes, releases it and finishes."
+fixture = { builder = "synthetic" }
+
+[expect]
+"killed.killed" = true
+"facts.held_on_tracker" = 1
+"facts.held_in_journal" = 1
+"resumed.holds_released" = { len = 1 }
+"resumed.holds_stuck" = []
+# S-01-T itself, and S-01, whose issue quotes its tests' contracts
+"resumed.edited" = { len = 2 }
+"facts.held_after" = []
+
+[budget]
+wall_s = 60
