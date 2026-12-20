@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from mu_spec import (
     body as bodies, dashboard, docs, emit as emitting, github, lifecycle as lc, service, units,
 )
-from mu_spec.service import AUDIT_LAYERS, AUDIT_OUTCOMES, ServiceError
+from mu_spec.service import AUDIT_LAYERS, AUDIT_OUTCOMES, CARVE_LAYERS, ServiceError
 from mu_spec.identifiers import ALL_LAYERS, INTENT, LAYER_NAMES, SEPARATOR_CLASS
 from mu_spec.inbox import Inbox, InboxError, TYPES
 from mu_spec.issues import KINDS as ISSUE_KINDS, STATUSES as ISSUE_STATUSES
@@ -326,7 +326,7 @@ def _tools() -> list[dict[str, Any]]:
             "POST",
             "/projects/{project}/fork",
             {"project": s, "name": s, "in_response_to": s,
-             "carve": {"type": "object", "properties": {"slice": s, "through": enum(("B", "A"))}}},
+             "carve": {"type": "object", "properties": {"slice": s, "through": enum(CARVE_LAYERS)}}},
             ("project", "name", "in_response_to"),
         ),
         tool(
