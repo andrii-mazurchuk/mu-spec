@@ -500,15 +500,21 @@ def fork_project(
     }
 
 
+# MS-92: the layers a carve may stop at -- the sliced layers above spec.
+CARVE_LAYERS = (BEHAVIOUR, ARCHITECTURE)
+
+
 def _carve_of(manifest: Manifest, raw) -> "tuple[str, str] | None":
-    """MS-92: `carve: {slice, through}` -- through is B or A (default A)."""
+    """MS-92: `carve: {slice, through}` -- through is one of CARVE_LAYERS
+    (default the deepest)."""
     if raw is None:
         return None
     if not isinstance(raw, dict) or raw.get("slice") not in manifest.slices:
         raise ServiceError(f"'carve' is {{slice, through}} with slice one of {sorted(manifest.slices)}")
-    through = raw.get("through", "A")
-    if through not in ("B", "A"):
-        raise ServiceError("'carve.through' is B or A: the deepest layer kept, for that slice only")
+    through = raw.get("through", CARVE_LAYERS[-1])
+    if through not in CARVE_LAYERS:
+        raise ServiceError(f"'carve.through' is one of {list(CARVE_LAYERS)}: the deepest layer "
+                           "kept, for that slice only")
     return raw["slice"], through
 
 
