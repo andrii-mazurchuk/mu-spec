@@ -1,0 +1,17 @@
+id = "T0-07"
+version = 1
+tier = 0
+requires = { mu_spec = "17d906f93e56b1dfef92e1d8ba38409a87e521a4" }
+status = "active"
+edge_case = "A Ship with nothing changed since the last one writes nothing."
+fixture = { builder = "synthetic" }
+
+[expect]
+"first.counts.created" = 10
+"first.counts.failed" = 0
+"again.writes" = 0
+"again.counts.created" = 0
+"again.counts.edited" = 0
+
+[budget]
+wall_s = 60

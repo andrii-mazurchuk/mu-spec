@@ -35,3 +35,6 @@ sh.exe.stackdump
 
 # hookify tripwires from the trust kit -- local, per machine (kit convention)
 .claude/*.local.md
+
+# scenario run records (MS-90): local, append-only, never committed
+scenarios/results.jsonl
