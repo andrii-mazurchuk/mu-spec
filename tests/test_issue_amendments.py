@@ -84,6 +84,9 @@ def test_an_issue_cited_fix_at_the_targets_layer_is_admitted(store, prompts, pro
     assert derivation.facts["request_type"] == "issue"
     correction = Lifecycle(store.events_path()).list(kind=lc.CORRECTION)[-1]
     assert correction.facts["in_response_to"] == project["iid"]
+    # MS-94: each retired id paired with its replacement, never clipped, so a
+    # reader past the mutation log's 2048-char cut still sees the supersession.
+    assert correction.facts["superseded"] == [["B-01", "B-02"]]
 
 
 def test_a_fix_above_the_target_is_refused_with_an_escalate_hint(store, prompts, project):
