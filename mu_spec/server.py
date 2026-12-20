@@ -315,10 +315,18 @@ def _tools() -> list[dict[str, Any]]:
             "ship into the source's tracker until a person points it at one. "
             "`name` takes letters, digits, '-' and '_'. An existing name is "
             "refused with 409, so a retry after a timeout is safe: check "
-            "`list_projects`, and a fork that is listed landed.",
+            "`list_projects`, and a fork that is listed landed. "
+            "`carve: {slice, through}` cuts the copy for a test run: every "
+            "layer above `through` (B or A, default A) whole, that slice's "
+            "entries at `through`, nothing below; only that slice on the "
+            "manifest, no modules. A carve whose cut would be unsound (an "
+            "edge into what was dropped) is refused with 409 and creates "
+            "nothing: pick a slice whose `through` entries depend only "
+            "inside it.",
             "POST",
             "/projects/{project}/fork",
-            {"project": s, "name": s, "in_response_to": s},
+            {"project": s, "name": s, "in_response_to": s,
+             "carve": {"type": "object", "properties": {"slice": s, "through": enum(("B", "A"))}}},
             ("project", "name", "in_response_to"),
         ),
         tool(
@@ -1997,8 +2005,8 @@ def _handle(
             return 201, JSON, json.dumps(service.create_project(store, inbox, body))
 
         if name == "fork_project":
-            return 201, JSON, json.dumps(service.fork_project(
-                store, inbox, issues, project, body, events, now_fn))
+            out = service.fork_project(store, inbox, issues, project, body, events, now_fn)
+            return (409 if out.get("refused") else 201), JSON, json.dumps(out)
 
         if name == "spine":
             return (

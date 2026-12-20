@@ -248,6 +248,10 @@ class UnknownProject(KeyError):
     pass
 
 
+class CarveRefused(ValueError):
+    """A carve whose cut would be unsound (MS-92). Nothing was created."""
+
+
 # -- the file format --------------------------------------------------------
 
 
@@ -564,7 +568,8 @@ class ProjectStore:
         _atomic_write((path / TESTS_FILE), "", encoding="utf-8")
         self._write_manifest(path, Manifest(project=project))
 
-    def fork_project(self, source: str, name: str) -> None:
+    def fork_project(self, source: str, name: str, carve: "tuple[str, str] | None" = None,
+                     accept=None) -> int:
         """Copy a project's corpus to a new name. Numbering carries over, so
         an id means the same thing on both sides.
 
@@ -572,6 +577,13 @@ class ProjectStore:
         into the source's tracker, or use a person's grant nobody gave it.
         The manifest goes last because a manifest is what makes a directory a
         project, so a copy that dies half way was never one.
+
+        `carve` = (slice, through) cuts the copy (MS-92): every layer above
+        `through` whole, `through` itself for that slice only, nothing below;
+        only that slice on the manifest, no modules. `accept(graph, manifest)`
+        sees the cut before the manifest is written and returns a refusal
+        reason or None; on a reason the copy is removed and CarveRefused raised.
+        Returns how many entries the cut dropped.
         """
         if not isinstance(name, str) or not _PROJECT_NAME.match(name):
             raise ValueError(f"'name' must match {_PROJECT_NAME.pattern}, got {name!r}")
@@ -584,9 +596,34 @@ class ProjectStore:
                 self._project_dir(source), path, dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns(*NOT_FORKED),
             )
-            self._write_manifest(path, dataclasses.replace(
-                manifest, project=name, repo=None, delegation=None,
-            ))
+            forked = dataclasses.replace(manifest, project=name, repo=None, delegation=None)
+            dropped = 0
+            if carve:
+                slice_name, through = carve
+                before = len(self.load_all(source))
+                below = ALL_LAYERS[ALL_LAYERS.index(through) + 1:]
+                for layer in below:
+                    target = path / (TESTS_FILE if layer == TEST else LAYER_DIRS.get(layer, ""))
+                    if layer in LAYER_DIRS or layer == TEST:
+                        if target.is_dir():
+                            shutil.rmtree(target)
+                        elif target.exists():
+                            target.unlink()
+                for file in (path / LAYER_DIRS[through]).glob("*.jsonl"):
+                    if file.name != f"{slice_name}.jsonl":
+                        file.unlink()
+                kept = {e.id for e in self._load_path(path)}
+                dropped = before - len(kept)
+                sl = manifest.slices[slice_name]
+                forked = dataclasses.replace(forked, modules={}, slices={
+                    slice_name: dataclasses.replace(sl, members=type(sl.members)(
+                        i for i in sl.members if i in kept))})
+                reason = accept(Graph(self._load_path(path)), forked) if accept else None
+                if reason:
+                    shutil.rmtree(path)
+                    raise CarveRefused(reason)
+            self._write_manifest(path, forked)
+            return dropped
 
     # -- manifest -----------------------------------------------------------
 
@@ -892,7 +929,11 @@ class ProjectStore:
         return [e.id for group in moving.values() for e in group]
 
     def load_all(self, project: str) -> list[Entry]:
-        path = self._project_dir(project)
+        return self._load_path(self._project_dir(project))
+
+    def _load_path(self, path: Path) -> list[Entry]:
+        """Every entry under a project directory, manifest or not (a carve
+        reads its copy before the manifest makes it a project)."""
         entries = self._read_file(path / INTENT_FILE)
         entries.extend(self._read_file(path / TESTS_FILE))
         for layer_dir in LAYER_DIRS.values():
