@@ -256,11 +256,13 @@ def _tools() -> list[dict[str, Any]]:
         ),
         tool(
             "list_requests",
-            "The request queue. Filter by status, project, type, or "
-            "target. This is what the processing agent reads to find work.",
+            "The request queue: pending requests unless `status` says "
+            "otherwise (accepted, rejected, or `all`). Filter by project, "
+            "type, or target. This is what the processing agent reads to "
+            "find work.",
             "GET",
             "/inbox",
-            {"status": enum(("pending", "accepted", "rejected")),
+            {"status": enum(("pending", "accepted", "rejected", "all")),
              "project": s, "type": enum(request_types), "target": s},
         ),
         tool(
@@ -456,15 +458,15 @@ def _tools() -> list[dict[str, Any]]:
         ),
         tool(
             "list_issues",
-            "The issue queue for a project. Filter by status "
-            "(open/resolved/escalated/rejected/deferred) or by the slice an "
-            "issue targets. `deferred` in the reply counts parked issues "
+            "The issue queue for a project: open issues unless `status` says "
+            "otherwise (resolved/escalated/rejected/deferred, or `all`). "
+            "Filter by the slice an issue targets with `slice`. `deferred` in the reply counts parked issues "
             "whatever the filter. Each issue carries `target_live`, and "
             "when false, `successor`: the live head of the target's "
             "supersession chain (report-only; nothing is closed for it).",
             "GET",
             "/projects/{project}/issues",
-            {"project": s, "status": enum(ISSUE_STATUSES), "slice": s},
+            {"project": s, "status": enum((*ISSUE_STATUSES, "all")), "slice": s},
             ("project",),
         ),
         tool(
@@ -652,15 +654,16 @@ def _tools() -> list[dict[str, Any]]:
             "no trace in the fixed graph. Pass `since` (a seq) to page. "
             "`actor` keeps only events naming that actor (every mutation; "
             "derivation, correction and issue events recorded since the "
-            "field was added). `limit` caps the reply: with `since`, the "
-            "first N after it; without, the last N; `more` says whether "
-            "rows were left out. "
+            "field was added). `limit` (default 200, `all` for every row) "
+            "caps the reply: with `since`, the first N after it; without, "
+            "the last N; `more` says whether rows were left out. "
             "Analysis, not operation -- never load this during ordinary work.",
             "GET",
             "/projects/{project}/events",
             {"project": s, "kind": enum(lc.KINDS),
              "since": {"type": "integer"}, "actor": s,
-             "limit": {"type": "integer", "minimum": 1}},
+             "limit": {"oneOf": [{"type": "integer", "minimum": 1},
+                                 {"type": "string", "enum": ["all"]}]}},
             ("project",),
         ),
         tool(
@@ -1005,7 +1008,8 @@ def _tools() -> list[dict[str, Any]]:
         ),
         tool(
             "list_projects",
-            "Every project this unit holds. `rows=true` adds `rows`: per "
+            "Every project this unit holds, and `rows` (omit with "
+            "`rows=false` for names only): per "
             "project its state (drafting / ready / implementing / implemented; "
             "`checking` until soundness is known), open issues and the oldest's "
             "age, open work units (from GitHub when `checked_at` is set), size "
@@ -1025,8 +1029,8 @@ def _tools() -> list[dict[str, Any]]:
             "event with that `run_id`, failed = a `ship_failed` event with "
             "that `run_id` (`error` or `reason`), both read with list_events "
             "(`GET /projects/{project}/events?kind=...`) and both surviving a "
-            "restart. `emissions` lists completed runs from the durable "
-            "emission log. `already` maps the units "
+            "restart. `all=true` adds `emissions`, the completed runs from "
+            "the durable emission log. `already` maps the units "
             "of the CURRENT cut that have issues to those issues -- so the "
             "number a run would newly create is the cut's units minus these, "
             "which is not the same as the unit count and is the number worth "
@@ -1042,13 +1046,14 @@ def _tools() -> list[dict[str, Any]]:
             "create them) are what this press would ship without tests; "
             "always present, empty when clean, never a refusal. Starting an "
             "emission is a person's decision and is not offered here -- "
-            "except under a delegation, through auto_ship. `tail=N` adds "
-            "`journal` (the last N Ship journal rows: every tracker write, "
+            "except under a delegation, through auto_ship. `journal` (the "
+            "last `tail` Ship journal rows, default 20: every tracker write, "
             "before and after) and `holds` (issues a `mu-spec:editing` hold "
-            "may still sit on), both read from the journal, never GitHub.",
+            "may still sit on) are read from the journal, never GitHub; "
+            "`all=true` without `tail` leaves them out.",
             "GET",
             "/projects/{project}/emit",
-            {"project": s, "tail": {"type": "integer"}},
+            {"project": s, "tail": {"type": "integer"}, "all": {"type": "boolean"}},
             ("project",),
         ),
         tool(
@@ -1947,8 +1952,8 @@ def _handle(
 
         if name == "list_projects":
             out: dict = {"projects": store.list_projects()}
-            if str(query.get("rows", "")).lower() in ("1", "true", "yes"):
-                # MS-74 (D23): opt-in until MS-83 (item 1).
+            if str(query.get("rows", "")).lower() not in ("0", "false", "no"):
+                # MS-74 (D23), default since MS-83; `rows=false` is names only.
                 out["rows"] = service.project_rows(
                     store, (issues or IssueLog(store.issues_path())).list(), now_fn(), warm)
             return 200, JSON, json.dumps(out)

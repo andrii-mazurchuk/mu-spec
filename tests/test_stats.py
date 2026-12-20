@@ -230,11 +230,11 @@ def test_in_flight_counts_running_presses(tmp_path):
 
 def test_list_projects_rows(tmp_path):
     """D23 (MS-74): list_projects can return the /stats row per project.
-    Opt-in until MS-83 (item 1: the live driver may read the names list)."""
+    The default since MS-83; `rows=false` is the names-only reply."""
     store = _project_in(tmp_path, "l")
-    _, _, plain = handle("GET", "/projects", store, store.root())
+    _, _, plain = handle("GET", "/projects?rows=false", store, store.root())
     assert json.loads(plain) == {"projects": ["m"]}
-    _, _, raw = handle("GET", "/projects?rows=true", store, store.root(), now_fn=lambda: 1e10)
+    _, _, raw = handle("GET", "/projects", store, store.root(), now_fn=lambda: 1e10)
     out = json.loads(raw)
     assert out["projects"] == ["m"]
     assert out["rows"]["m"]["state"] == "ready" and "live_chars" in out["rows"]["m"]

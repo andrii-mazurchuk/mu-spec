@@ -389,7 +389,7 @@ def record_request(
 
 def list_inbox(inbox: Inbox, query: dict) -> dict:
     messages = inbox.list(
-        status=query.get("status"),
+        status=_status_filter(query, "pending"),
         project=query.get("project"),
         kind=query.get("type"),
         target=query.get("target"),
@@ -2247,10 +2247,19 @@ def _with_target_state(row: dict, graph: Graph) -> dict:
     return {**row, "target_live": live, "successor": str(head) if head else None}
 
 
+def _status_filter(query: dict, default: str) -> "str | None":
+    """MS-83 (R-Q6, D22): a missing status is `default`; `all` is every status,
+    the default before the flip."""
+    raw = query.get("status")
+    if raw in (None, ""):
+        return default
+    return None if raw == "all" else raw
+
+
 def list_issues(store: ProjectStore, issues: IssueLog, project: str, query: dict) -> dict:
     rows = issues.list(
         project=project,
-        status=query.get("status"),
+        status=_status_filter(query, OPEN),
         target_slice=query.get("slice"),
     )
     graph = store.load_graph(project)
@@ -3876,6 +3885,9 @@ def auto_ship_cut(
     return cut
 
 
+JOURNAL_TAIL = 20
+
+
 def get_emission(
     store: ProjectStore, project: str, runs=None, identity_client=None,
     query: dict | None = None,
@@ -3931,18 +3943,25 @@ def get_emission(
 
     manifest = store.load_manifest(project)
     # MS-68 (D19, D22): the journal's tail and the holds it says may still
-    # sit on issues, on request -- read from the journal, never GitHub. The
-    # default reply is unchanged until MS-83.
+    # sit on issues -- read from the journal, never GitHub. MS-83: the default
+    # reply carries the last JOURNAL_TAIL rows and no record history; `all=true`
+    # is the reply before the flip (the history, no tail).
+    whole = str((query or {}).get("all", "")).lower() in ("1", "true", "yes")
     tailed: dict = {}
     raw_tail = (query or {}).get("tail")
-    if raw_tail not in (None, ""):
+    if raw_tail not in (None, "") or not whole:
         try:
-            n = max(0, int(raw_tail))
+            n = JOURNAL_TAIL if raw_tail in (None, "") else max(0, int(raw_tail))
         except (TypeError, ValueError) as exc:
             raise ServiceError("'tail' must be a whole number") from exc
         tailed = {"journal": emitting.journal_tail(store.emissions_path(project), n),
                   "holds": [{"number": h} for h in emitting.journal_holds(
                       store.emissions_path(project), manifest.repo or "")]}
+    history_rows = {"emissions": [
+        {"seq": e.seq, "at": e.at, "cut_seq": e.cut_seq, "repo": e.repo,
+         "issues": len(e.issues), "wired": len(e.wired)}
+        for e in history
+    ]} if whole else {}
     return {
         **tailed,
         "project": project,
@@ -3970,17 +3989,7 @@ def get_emission(
         "identity": emission_identity(
             os.environ.get(TOKEN_ENV, "").strip(), client=identity_client
         ),
-        "emissions": [
-            {
-                "seq": e.seq,
-                "at": e.at,
-                "cut_seq": e.cut_seq,
-                "repo": e.repo,
-                "issues": len(e.issues),
-                "wired": len(e.wired),
-            }
-            for e in history
-        ],
+        **history_rows,
     }
 
 
@@ -4572,6 +4581,9 @@ def record_audit(
     return event.to_json()
 
 
+EVENTS_LIMIT = 200
+
+
 def list_events(events: Lifecycle, project: str | None, query: dict) -> dict:
     """The lifecycle, in order. Analysis, not operation -- this is never
     loaded during ordinary work. No project reads the whole unit's log, which
@@ -4580,9 +4592,11 @@ def list_events(events: Lifecycle, project: str | None, query: dict) -> dict:
         since = int(query.get("since") or 0)
     except (TypeError, ValueError) as exc:
         raise ServiceError("'since' must be a number") from exc
+    # MS-83 (D22): the last 200 by default; `limit=all` is every row.
     raw_limit = query.get("limit")
     try:
-        limit = None if raw_limit in (None, "") else int(raw_limit)
+        limit = (EVENTS_LIMIT if raw_limit in (None, "") else
+                 None if raw_limit == "all" else int(raw_limit))
     except (TypeError, ValueError) as exc:
         raise ServiceError("'limit' must be a number") from exc
     if limit is not None and limit < 1:

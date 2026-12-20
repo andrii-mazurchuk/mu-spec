@@ -141,7 +141,7 @@ def test_closes_issue_target_in_implements(served):
         "closes_issue": ["iss-0001"]})
     assert status == 200, out
     assert out["closed"] == ["iss-0001"]
-    _, listed = served("GET", "/projects/m/issues")
+    _, listed = served("GET", "/projects/m/issues?status=all")
     (issue,) = listed["issues"]
     assert issue["status"] == "resolved"
     assert "search/index.py" in issue["resolution"]["note"]
@@ -155,5 +155,5 @@ def test_closes_issue_target_outside_refused(served):
     assert "S-02" in out["error"]
     _, listed = served("GET", "/projects/m/modules")
     assert listed["modules"] == []
-    _, issues = served("GET", "/projects/m/issues")
+    _, issues = served("GET", "/projects/m/issues?status=all")
     assert issues["issues"][0]["status"] == "open"

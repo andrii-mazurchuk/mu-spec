@@ -100,8 +100,8 @@ async function fetchProject(project: string): Promise<{ data: ProjectData; faile
     soft<ProjectData["gates"]>(`${base}/gates`, null),
     soft<{ waves: ProjectData["waves"] }>(`${base}/waves`, { waves: [] }),
     soft<{ slices: SliceInfo[] }>(`${base}/insights`, { slices: [] }),
-    soft<{ issues: Issue[] }>(`${base}/issues`, { issues: [] }),
-    soft<{ messages: Message[] }>(`inbox?project=${enc(project)}`, { messages: [] }),
+    soft<{ issues: Issue[] }>(`${base}/issues?status=all`, { issues: [] }),
+    soft<{ messages: Message[] }>(`inbox?status=all&project=${enc(project)}`, { messages: [] }),
     soft<Partial<Modules>>(`${base}/modules`, {}),
     soft<Proposal>(`${base}/slicing/proposal`, { status: "none", proposal: {} }),
     soft<Units>(`${base}/units`, { cut: null, drift: null, live: null }),
@@ -110,8 +110,8 @@ async function fetchProject(project: string): Promise<{ data: ProjectData; faile
     soft<{ labels: string[]; pickup: string[] }>(`${base}/labels`, { labels: [], pickup: [] }),
     soft<ShipState>(`${base}/emit`, { running: false, phase: "done" }),
     soft<{ delegation: { enabled: boolean } }>(`${base}/delegation`, { delegation: { enabled: false } }),
-    soft<{ events: Event[] }>(`${base}/events?kind=tickets_emitted`, { events: [] }),
-    soft<{ events: Event[] }>(`${base}/events?kind=ship_failed`, { events: [] }),
+    soft<{ events: Event[] }>(`${base}/events?kind=tickets_emitted&limit=all`, { events: [] }),
+    soft<{ events: Event[] }>(`${base}/events?kind=ship_failed&limit=all`, { events: [] }),
   ])
   return {
     failed,
@@ -182,7 +182,7 @@ async function load(project: string | null) {
   const mine = ++inFlight
   set({ loading: true })
   try {
-    const { projects = [] } = await get<{ projects: string[] }>("projects")
+    const { projects = [] } = await get<{ projects: string[] }>("projects?rows=false")
     const p = project && projects.includes(project) ? project : (remembered() && projects.includes(remembered()!) ? remembered() : projects[0]) ?? null
     if (!p) { if (mine === inFlight) set({ projects, project: null, data: null, loading: false, error: null, offline: false, failed: [], updated: Date.now() }); return }
     const { data, failed } = await fetchProject(p)
