@@ -4606,8 +4606,10 @@ def list_events(events: Lifecycle, project: str | None, query: dict) -> dict:
     reply: dict[str, Any] = {"project": project}
     if limit is not None:
         # With `since` it pages forward; without it, the tail -- the last N.
+        # A blank `since=` is a pager's first call, from the start: read as the
+        # tail it would hand back a cursor past every older event (MS-83).
         reply["more"] = len(rows) > limit
-        rows = rows[:limit] if query.get("since") not in (None, "") else rows[-limit:]
+        rows = rows[:limit] if "since" in query else rows[-limit:]
     reply["events"] = [e.to_json() for e in rows]
     reply["next_since"] = rows[-1].seq if rows else since
     return reply
