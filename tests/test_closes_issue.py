@@ -25,7 +25,7 @@ def fix(store, prompts, iid, **extra):
 
 
 def issue_status(store, prompts, iid):
-    _, out = call(store, prompts, "GET", "/projects/m/issues")
+    _, out = call(store, prompts, "GET", "/projects/m/issues?status=all")
     return next(i for i in out["issues"] if i["id"] == iid)
 
 

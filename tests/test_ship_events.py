@@ -84,8 +84,8 @@ def test_rollback_writes_no_ship_event(env):
 
 def test_emission_tail_and_holds(env):
     """D19/D22 (MS-68): `tail=N` adds the last N journal rows and the issues a
-    hold may still sit on, read from the journal -- never from GitHub. Without
-    it the reply is today's (the default flips in MS-83)."""
+    hold may still sit on, read from the journal -- never from GitHub. Since
+    MS-83 the default carries the tail; `all=true` is the reply without it."""
     import json
 
     store, gh, events, call = env
@@ -98,8 +98,10 @@ def test_emission_tail_and_holds(env):
     journal.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     calls_before = len(getattr(gh, "calls", []) or [])
 
-    _, plain = call("GET", f"/projects/{P}/emit")
+    _, plain = call("GET", f"/projects/{P}/emit?all=true")
     assert "journal" not in plain and "holds" not in plain
+    _, default = call("GET", f"/projects/{P}/emit")
+    assert [r["id"] for r in default["journal"]] == ["a", "a", "b"]
     _, out = call("GET", f"/projects/{P}/emit?tail=2")
     assert [r["id"] for r in out["journal"]] == ["a", "b"]
     assert out["holds"] == [{"number": 7}]

@@ -202,7 +202,7 @@ def test_close_issue_appends_instead_of_rewriting(store, prompts):
     assert closed["resolution"]["at"] == 7.0
     lines = store.issues_path().read_text(encoding="utf-8").splitlines()
     assert [json.loads(l)["status"] for l in lines] == ["open", "resolved"]
-    _, listed = call(store, prompts, "GET", "/projects/m/issues")
+    _, listed = call(store, prompts, "GET", "/projects/m/issues?status=all")
     assert [i["status"] for i in listed["issues"]] == ["resolved"]
     (event,) = Lifecycle(store.events_path()).list(kind=lc.ISSUE_CLOSED)
     assert event.refs == ("iss-0001", "I-01")
@@ -284,9 +284,11 @@ def test_events_limit_tail_without_since(store, prompts):
     assert tail["next_since"] == every[-1]["seq"]
 
 
-def test_events_no_params_unchanged(store, prompts):
+def test_events_limit_all_is_the_pre_flip_reply(store, prompts):
+    """MS-83: no params is now the last 200 (test_default_flips); `limit=all`
+    is the reply no params used to give."""
     seed(store, prompts)
-    payload = _events(store, prompts, "/projects/m/events")
+    payload = _events(store, prompts, "/projects/m/events?limit=all")
     assert set(payload) == {"project", "events", "next_since"}
 
 

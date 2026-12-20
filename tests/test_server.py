@@ -3055,7 +3055,8 @@ def test_every_closed_vocabulary_reaches_the_manifest(store, prompts):
         ("post_request", "type"): sorted(t for t in TYPES if TYPES[t].accepts_new),
         ("list_requests", "type"): sorted(TYPES),
         ("raise_issue", "kind"): sorted(KINDS),
-        ("list_issues", "status"): sorted(STATUSES),
+        # `all`: every status, the default before MS-83 flipped it to open.
+        ("list_issues", "status"): sorted((*STATUSES, "all")),
         ("list_events", "kind"): sorted(EVENT_KINDS),
         ("get_spine", "layer"): sorted(ALL_LAYERS),
         ("review_layer", "layer"): sorted(ALL_LAYERS),
@@ -3281,7 +3282,7 @@ def test_asking_for_progress_when_nothing_ran_says_so_rather_than_404(
     from mu_spec.emit import Runs
 
     _emit_ready(store, prompts)
-    status, payload = _emit_call(store, prompts, "GET", "/projects/m/emit",
+    status, payload = _emit_call(store, prompts, "GET", "/projects/m/emit?all=true",
                                  runs=Runs(spawn=lambda fn: fn()))
     assert status == 200
     assert payload["running"] is False
@@ -3297,7 +3298,7 @@ def test_progress_reports_what_previous_runs_emitted(store, prompts, monkeypatch
     _emit_call(store, prompts, "POST", "/projects/m/emit", {}, runs=runs,
                client=_Client())
     # A fresh registry, as after a restart: the run is gone, the log is not.
-    _, payload = _emit_call(store, prompts, "GET", "/projects/m/emit",
+    _, payload = _emit_call(store, prompts, "GET", "/projects/m/emit?all=true",
                             runs=Runs(spawn=lambda fn: fn()))
     assert payload["running"] is False
     assert payload["emissions"], "the log survives the run that wrote it"
