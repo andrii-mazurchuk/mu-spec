@@ -61,20 +61,22 @@ def pick(ids: list[str] | None = None, tier: int | None = None, root: Path = HER
 class Ctx:
     def __init__(self, store: ProjectStore, project: str, tracker: Tracker):
         self.store, self.project, self.tracker = store, project, tracker
+        self.drafts = service.Drafts()  # dry-run, then commit by id, as the server wires it
+        self.last_chars = 0
         self.out: dict = {"facts": {}}
 
     def call(self, method: str, path: str, body=None) -> dict:
-        status, _, raw = handle(method, path, self.store, self.store.root(), body,
-                                emit_client=self.tracker)
-        out = json.loads(raw)
+        status, out = self.attempt(method, path, body)
         if status >= 300:
             raise RuntimeError(f"{method} {path} -> {status}: {out}")
         return out
 
     def attempt(self, method: str, path: str, body=None) -> tuple[int, dict]:
-        """A call whose refusal is the point: the status and reply, never raised."""
+        """A call whose refusal is the point: the status and reply, never raised.
+        `last_chars` keeps the reply's size: what an agent would read."""
         status, _, raw = handle(method, path, self.store, self.store.root(), body,
-                                emit_client=self.tracker)
+                                emit_client=self.tracker, drafts=self.drafts)
+        self.last_chars = len(raw)
         return status, json.loads(raw)
 
     def p(self, rest: str) -> str:

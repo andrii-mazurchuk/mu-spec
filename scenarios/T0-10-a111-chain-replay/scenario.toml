@@ -1,0 +1,22 @@
+id = "T0-10"
+version = 1
+tier = 0
+requires = { mu_spec = "17d906f93e56b1dfef92e1d8ba38409a87e521a4" }
+status = "active"
+edge_case = "The porchlight-v2 A-111 chain shape through the new tools: one read, dry run + draft, stranded gate, diff, reaffirm; replies measured."
+# porchlight-v2 + issues/inbox as pulled from the node 12-20. On demand.
+fixture = { sha256 = "7706a18f1ecd2ba7035d0c4ffa6985ad66f9ef56fd9ea451b89b6ff0a6e1d3f8", project = "porchlight-v2" }
+
+[expect]
+"facts.dry_admitted" = true
+"facts.dry_has_draft" = true
+"facts.dry_names_s" = true
+"facts.s_stranded" = true
+"facts.upstream_diff" = true
+"facts.stranded_after" = 0
+"facts.sound_after" = true
+# The plan's ceiling: no reply over 60000 chars; the whole chain's replies near ~65k.
+"facts.max_reply" = { le = 60000 }
+
+[budget]
+wall_s = 120
