@@ -569,7 +569,7 @@ class ProjectStore:
         self._write_manifest(path, Manifest(project=project))
 
     def fork_project(self, source: str, name: str, carve: "tuple[str, str] | None" = None,
-                     accept=None) -> int:
+                     accept=None, drop: "set[Identifier] | None" = None) -> dict:
         """Copy a project's corpus to a new name. Numbering carries over, so
         an id means the same thing on both sides.
 
@@ -583,7 +583,12 @@ class ProjectStore:
         only that slice on the manifest, no modules. `accept(graph, manifest)`
         sees the cut before the manifest is written and returns a refusal
         reason or None; on a reason the copy is removed and CarveRefused raised.
-        Returns how many entries the cut dropped.
+
+        `drop` (MS-93, as_of) leaves those entries out of the copy before any
+        carve: a supersession among them is undone, and a module or slice
+        member re-pointed to a dropped successor points back to its newest
+        kept predecessor. `allocation` is untouched, so no id is reused.
+        Returns {"as_of": dropped by `drop`, "carve": dropped by the carve}.
         """
         if not isinstance(name, str) or not _PROJECT_NAME.match(name):
             raise ValueError(f"'name' must match {_PROJECT_NAME.pattern}, got {name!r}")
@@ -597,10 +602,39 @@ class ProjectStore:
                 ignore=shutil.ignore_patterns(*NOT_FORKED),
             )
             forked = dataclasses.replace(manifest, project=name, repo=None, delegation=None)
-            dropped = 0
+            counts = {"as_of": 0, "carve": 0}
+            if drop:
+                files = [path / INTENT_FILE, path / TESTS_FILE] + [
+                    f for d in LAYER_DIRS.values() if (path / d).is_dir() for f in (path / d).glob("*.jsonl")]
+                for file in files:
+                    if not file.exists():
+                        continue
+                    lines = file.read_text(encoding="utf-8").split("\n")
+                    keep = [line for line in lines
+                            if not line.strip() or parse(str(json.loads(line)["id"])) not in drop]
+                    counts["as_of"] += len(lines) - len(keep)
+                    if len(keep) != len(lines):
+                        _atomic_write(file, "\n".join(keep), encoding="utf-8")
+                kept = {e.id for e in self._load_path(path)}
+                every = {e.id: e for e in self.load_all(source)}
+
+                def back(i: Identifier) -> "Identifier | None":
+                    while i not in kept and i in every and every[i].supersedes is not None:
+                        i = every[i].supersedes
+                    return i if i in kept else None
+
+                def points_back(ids):
+                    return type(ids)(b for b in (back(i) for i in ids) if b is not None)
+
+                forked = dataclasses.replace(
+                    forked,
+                    modules={p: points_back(ids) for p, ids in forked.modules.items()
+                             if points_back(ids)},
+                    slices={n: dataclasses.replace(sl, members=points_back(sl.members))
+                            for n, sl in forked.slices.items()})
             if carve:
                 slice_name, through = carve
-                before = len(self.load_all(source))
+                before = len(self._load_path(path))
                 below = ALL_LAYERS[ALL_LAYERS.index(through) + 1:]
                 for layer in below:
                     target = path / (TESTS_FILE if layer == TEST else LAYER_DIRS.get(layer, ""))
@@ -613,8 +647,8 @@ class ProjectStore:
                     if file.name != f"{slice_name}.jsonl":
                         file.unlink()
                 kept = {e.id for e in self._load_path(path)}
-                dropped = before - len(kept)
-                sl = manifest.slices[slice_name]
+                counts["carve"] = before - len(kept)
+                sl = forked.slices[slice_name]
                 forked = dataclasses.replace(forked, modules={}, slices={
                     slice_name: dataclasses.replace(sl, members=type(sl.members)(
                         i for i in sl.members if i in kept))})
@@ -623,7 +657,7 @@ class ProjectStore:
                     shutil.rmtree(path)
                     raise CarveRefused(reason)
             self._write_manifest(path, forked)
-            return dropped
+            return counts
 
     # -- manifest -----------------------------------------------------------
 

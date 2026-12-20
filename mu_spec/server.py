@@ -322,10 +322,15 @@ def _tools() -> list[dict[str, Any]]:
             "manifest, no modules. A carve whose cut would be unsound (an "
             "edge into what was dropped) is refused with 409 and creates "
             "nothing: pick a slice whose `through` entries depend only "
-            "inside it.",
+            "inside it. `as_of` (epoch seconds or ISO-8601) forks the corpus "
+            "as it stood then: entries created later are left out, a later "
+            "supersession is undone, modules point back; numbering is never "
+            "rolled back. The reply's `as_of.sound` says whether that moment "
+            "was sound (history may be mid-cascade; never refused for it).",
             "POST",
             "/projects/{project}/fork",
             {"project": s, "name": s, "in_response_to": s,
+             "as_of": {"oneOf": [{"type": "number"}, {"type": "string"}]},
              "carve": {"type": "object", "properties": {"slice": s, "through": enum(CARVE_LAYERS)}}},
             ("project", "name", "in_response_to"),
         ),

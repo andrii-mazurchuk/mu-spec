@@ -22,6 +22,7 @@ dict, so the whole surface is testable without a socket.
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import hashlib
 import json
 import os
@@ -478,8 +479,21 @@ def fork_project(
         return ("the carve would leave the graph unsound, so nothing was created: "
                 + "; ".join(blocking[:20]))
 
+    as_of = _as_of(body.get("as_of"))
+    drop = None
+    if as_of is not None:
+        drop = set()
+        for event in events.list(project=project):
+            if event.kind in (lc.DERIVATION, lc.REAFFIRM) and event.at > as_of:
+                for ref in event.refs:
+                    try:
+                        drop.add(parse(ref))
+                    except InvalidIdentifier:
+                        continue
+
     try:
-        dropped = store.fork_project(project, name, carve=carve, accept=sound if carve else None)
+        dropped = store.fork_project(project, name, carve=carve,
+                                     accept=sound if carve else None, drop=drop)
     except CarveRefused as exc:
         return {"refused": True, "project": name, "source": project, "reason": str(exc)}
     inbox.record_produced(message.id, [f"project:{name}"])
@@ -490,7 +504,11 @@ def fork_project(
         "project": name,
         "source": project,
         "entries": entries,
-        **({"carve": {"slice": carve[0], "through": carve[1], "dropped": dropped}} if carve else {}),
+        **({"carve": {"slice": carve[0], "through": carve[1], "dropped": dropped["carve"]}}
+           if carve else {}),
+        **({"as_of": {"at": as_of, "dropped": dropped["as_of"],
+                      "sound": _gate_report(store.load_graph(name), store.load_manifest(name))["sound"]}}
+           if as_of is not None else {}),
         "in_response_to": message.id,
         "left_behind": {
             "open_issues": len(issues.list(project=project, status=OPEN)),
@@ -498,6 +516,27 @@ def fork_project(
         },
         "next": "a fork has no repo: set one before a Ship, and take a cut of its own",
     }
+
+
+def _as_of(raw) -> "float | None":
+    """MS-93: a moment, as epoch seconds or an ISO-8601 time (UTC if no zone)."""
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise ServiceError("'as_of' is epoch seconds or an ISO-8601 time")
+    if isinstance(raw, (int, float)):
+        if raw < 0:
+            raise ServiceError("'as_of' is epoch seconds or an ISO-8601 time")
+        return float(raw)
+    if isinstance(raw, str):
+        try:
+            moment = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ServiceError(f"'as_of' {raw!r} is not an ISO-8601 time") from exc
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=datetime.timezone.utc)
+        return moment.timestamp()
+    raise ServiceError("'as_of' is epoch seconds or an ISO-8601 time")
 
 
 # MS-92: the layers a carve may stop at -- the sliced layers above spec.
