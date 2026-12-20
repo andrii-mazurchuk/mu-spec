@@ -60,6 +60,33 @@ def test_list_events_defaults_to_the_last_200(store, prompts):
     assert len(every["events"]) > 250 and "more" not in every
 
 
+def _page_all(store, prompts, first: str) -> list[int]:
+    """spec-driver's loop (spec session, 12-20): follow `next_since` until a
+    page is empty or it stops moving; never read `more`."""
+    seen, since = [], first
+    while True:
+        _, page = call(store, prompts, "GET", f"/projects/m/events?since={since}")
+        if not page["events"] or str(page["next_since"]) == since:
+            return seen
+        seen += [e["seq"] for e in page["events"]]
+        since = str(page["next_since"])
+
+
+def test_paging_on_next_since_still_reads_every_event(store, prompts):
+    """The 200 default must not cost a pager anything. A blank `since=` is
+    from the start, as it was before the flip -- never the tail, which would
+    hand back a cursor past everything older."""
+    seed(store, prompts)
+    events = Lifecycle(store.events_path())
+    for n in range(450):
+        events.record("audit", "m", lambda: float(n), n=n)
+    _, every = call(store, prompts, "GET", "/projects/m/events?limit=all")
+    want = [e["seq"] for e in every["events"]]
+    assert len(want) > 450
+    assert _page_all(store, prompts, "0") == want
+    assert _page_all(store, prompts, "") == want
+
+
 def test_get_emission_defaults_to_tail_and_holds(store, prompts):
     seed(store, prompts)
     _, out = call(store, prompts, "GET", "/projects/m/emit")
