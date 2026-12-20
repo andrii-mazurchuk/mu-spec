@@ -52,6 +52,21 @@ def test_compare_calls_a_difference_only_beyond_the_spread(tmp_path):
     assert runner.compare("X", "aaa", "bbb", results=path)["metrics"]["wall_s"]["cand_is"] == "no difference"
 
 
+def test_a_pin_git_cannot_see_runs_and_says_so(tmp_path):
+    """A shallow clone (CI) has no history to check a pin against: the run goes
+    ahead and records the pin as unverified, never a refusal."""
+    spec = dict(SYNTHETIC[0], requires={"mu_spec": "0" * 40})
+    rec = runner.run_one(spec, results=tmp_path / "r.jsonl")
+    assert rec["verdict"] == "pass" and rec["refs"]["pin"] == "unverified"
+
+
+def test_a_pin_the_code_lacks_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "_ancestor", lambda sha: False)
+    spec = dict(SYNTHETIC[0], requires={"mu_spec": "abc"})
+    rec = runner.run_one(spec, results=tmp_path / "r.jsonl")
+    assert rec["verdict"] == "refused" and "abc" in rec["reason"]
+
+
 def test_index_lists_every_scenario(tmp_path):
     text = runner.index(results=tmp_path / "none.jsonl")
     for s in runner.catalog():
