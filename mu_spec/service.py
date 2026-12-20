@@ -1611,6 +1611,10 @@ def _submit_amendment(
                 request_type=request_type,
                 entered_at=topmost.layer_name,
                 replaced_by=created,
+                # MS-94: who replaced whom. The mutation log clips at 2048
+                # chars; this never is. Additive -- older events lack it.
+                superseded=[[str(e.supersedes), str(e.id)] for e in staged
+                            if e.supersedes is not None],
                 stranded=[str(f.id) for f in stale],
                 actor=actor,
             )
