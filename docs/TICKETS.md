@@ -235,6 +235,11 @@ consumer's business.
   touched issue is never edited, so its own block can still say `S-107-T`. A blocker
   counts as closed `completed` if a closed `completed` issue's block carries its key **or
   any key listed for it here**.
+- **The newest issue per key decides** (forge, 2026-12-20; §8 item 11). When a key has
+  more than one issue -- a merged original and its follow-up -- the one with the highest
+  machine-block `cut_seq` says whether the key is done. An open follow-up re-opens its key.
+  Ship guarantees a follow-up is written at a later cut than the issue it follows
+  (`test_a_follow_up_carries_a_later_cut_seq_than_the_issue_it_follows`).
 
 **Merge order (M31, D11, ratified 2026-10-23).** Some orders keep main green without
 being dependencies, and the edge rules cannot state them (DARK m1210-3, m1206-17: forge
@@ -383,8 +388,8 @@ consumer's parser ignores unknown fields.
 3. **Case refuses to start on an issue without `cto:admitted`.** That makes the label
    the only way work starts. It also closes the side doors: a board assignment, TARS as
    superuser.
-4. **`completed` wins** when two issues share a key, regardless of the order they were
-   read in.
+4. ~~**`completed` wins** when two issues share a key, regardless of the order they were
+   read in.~~ Superseded by item 11: the newest issue per key (by `cut_seq`) decides.
 5. **Review trigger.** When every issue in batch B is closed (`completed` or
    `not_planned`), the ingest files one `[wave-review:<repo>#B]` task for Lain.
    - The review is **strict**: no partial review.
@@ -394,23 +399,32 @@ consumer's parser ignores unknown fields.
 6. **Lain is the only agent on the mu-spec and holonic MCPs.** Case and every other
    agent have no access.
 
-**Added 2026-12 (phase 6), to re-settle with forge -- not yet confirmed by forge:**
+**Added 2026-12 (phase 6). Confirmed by forge 2026-12-20, against forge c378b02.** Items
+7, 8 and 10 are confirmed but **not built on forge's side yet** (forge build pending
+Andrey's go); 7 and 10 must land before forge admits from the first Ship after the
+phase-6 deploy.
 
 7. **Skip an issue carrying `mu-spec:editing`** (S-Q10). Ship is rewriting it; admit it
-   once the label is gone.
+   once the label is gone. *Forge build pending:* today forge holds only issues updated
+   in the last 300 s, which misses a hold a killed Ship left behind. Forge reads the
+   label off the issue itself, never through search (GitHub's label search lags).
 8. **Developer suspension label** (D30, D31). A developer agent that finds work it holds
    is affected by a semantic issue (`get_holds`, MS-59) suspends those issues itself with
    **its own** label, never `mu-spec:editing`. Ship strips only labels it added.
+   Developer agents get exactly `raise_issue` and `get_holds`. *Forge build pending*
+   (forge PU 6b61d74f; label name to be set there).
 9. **Read `order`** in the machine block: `merge` and `overlap` blockers are waited on
-   like any other `blocked_by` key; the tag says why.
+   like any other `blocked_by` key; the tag says why. *Live:* forge waits on
+   `blocked_by` keys only and ignores `order`, so Ship lists every `merge` and `overlap`
+   blocker in `blocked_by` too (`render._blocked_by`).
 10. **Test parts** `S-n-T1`, `S-n-T2`… are test units like `S-n-T`; an implementation
-    waits on every part.
-11. **Open point -- the key rule vs the native link.** §5 says a blocker key counts as
-    done when any closed `completed` issue carries it. Since MS-64b a dependent rewritten
-    for a blocker's follow-up is linked natively to the follow-up, but the merged
-    original still carries the same key, so the key rule calls it satisfied. Either the
-    consumer reads native `blocked_by`, or the key rule changes to "the issue the key
-    currently lives on". forge to choose.
+    waits on every part. *Admission is live.* *Forge build pending:* two forge helpers
+    still match the suffix `-T` exactly, so roles don't see a part's test files.
+11. **The key rule: the newest issue per key** (forge's choice (b), what forge already
+    does). A blocker key is done when the issue with the highest `cut_seq` carrying it is
+    closed `completed`; a merged original does not satisfy a key whose follow-up is open.
+    forge does not read native `blocked_by` links. Ship's half: a follow-up always
+    carries a later `cut_seq` (§5).
 
 ## 9. The loop back: findings and stops
 

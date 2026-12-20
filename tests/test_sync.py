@@ -259,6 +259,20 @@ def test_a_closed_issue_whose_contract_changed_gets_a_follow_up(tmp_path):
     assert live["S-02"]["number"] == 4
 
 
+def test_a_follow_up_carries_a_later_cut_seq_than_the_issue_it_follows(tmp_path):
+    """forge (12-20) orders a key's issues by the machine block's cut_seq, not
+    by number: the newest decides whether the key is done. A contract only
+    moves under a new cut (emit_tickets refuses drift), so a follow-up is
+    always written at a later cut than the issue it follows."""
+    from mu_spec.emit import _machine_block
+    gh = Tracker()
+    ship(tmp_path, gh, cut_seq=3)
+    gh.issues[3].update(state="closed", state_reason="completed")
+    ship(tmp_path, gh, cut_seq=4, bodies={"S-02": "the contract, and two new settings"})
+    assert _machine_block(gh.issues[3]["body"])["cut_seq"] == 3
+    assert _machine_block(gh.issues[4]["body"])["cut_seq"] == 4
+
+
 def test_a_follow_up_is_opened_once_and_then_edited_in_place(tmp_path):
     gh = Tracker()
     ship(tmp_path, gh)

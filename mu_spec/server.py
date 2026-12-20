@@ -18,6 +18,7 @@ import json
 import os
 import re
 import socket
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -80,6 +81,9 @@ class Counters:
 
 _COUNTERS = Counters()  # ponytail: one per process; inject `counters` in tests
 _TOOL_PATHS: list = []
+# One GitHub refresh at a time (MS-71): a poke during one is answered, not queued.
+# ponytail: one per process, not per store; split it if one process serves two.
+_REFRESHING = threading.Lock()
 
 
 def _tool_of(method: str, raw_path: str) -> str:
@@ -1908,8 +1912,21 @@ def _handle(
                 "metrics": service.unit_structure(store)})
 
         if name == "trigger":
-            return 200, JSON, json.dumps(service.refresh_github(
-                store, emit_client, now_fn, force=bool((body or {}).get("force"))))
+            refresh = lambda: service.refresh_github(  # noqa: E731
+                store, emit_client, now_fn, force=bool((body or {}).get("force")))
+            if warm is None:  # no background runner (tests, a caller in-process)
+                return 200, JSON, json.dumps(refresh())
+            # The gateway's poke times out at 2 s (12-20): answer, then refresh.
+            if not _REFRESHING.acquire(blocking=False):
+                return 202, JSON, json.dumps({"started": False, "running": True})
+
+            def run() -> None:
+                try:
+                    refresh()
+                finally:
+                    _REFRESHING.release()
+            warm(run)
+            return 202, JSON, json.dumps({"started": True})
 
         if name == "tools":
             return 200, JSON, json.dumps({"unit": UNIT_NAME, "tools": _tools()})
