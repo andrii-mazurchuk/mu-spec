@@ -90,7 +90,7 @@ from mu_spec import emit as emitting
 from mu_spec import github
 from mu_spec.render import render as render_ticket
 from mu_spec import units
-from mu_spec.storage import Manifest, ProjectStore, Slice, scratch_dir
+from mu_spec.storage import CarveRefused, Manifest, ProjectStore, Slice, scratch_dir
 from mu_spec.waves import same_wave_edges, schedule
 
 COMMENTS_FILE = "comments.jsonl"
@@ -467,7 +467,21 @@ def fork_project(
     """
     message = _require_message(inbox, body, expected_types=("initiate",))
     name = body.get("name")
-    store.fork_project(project, name)
+    carve = _carve_of(store.load_manifest(project), body.get("carve"))
+
+    def sound(graph: Graph, manifest: Manifest) -> str | None:
+        report = _gate_report(graph, manifest)
+        if report["sound"]:
+            return None
+        blocking = [f"{f['kind']} {f.get('id')}: {f['detail']}" for f in report["findings"]
+                    if f["kind"] in _BLOCKING]
+        return ("the carve would leave the graph unsound, so nothing was created: "
+                + "; ".join(blocking[:20]))
+
+    try:
+        dropped = store.fork_project(project, name, carve=carve, accept=sound if carve else None)
+    except CarveRefused as exc:
+        return {"refused": True, "project": name, "source": project, "reason": str(exc)}
     inbox.record_produced(message.id, [f"project:{name}"])
     entries = len(store.load_all(name))
     events.record(lc.FORKED, name, now_fn, refs=[project],
@@ -476,6 +490,7 @@ def fork_project(
         "project": name,
         "source": project,
         "entries": entries,
+        **({"carve": {"slice": carve[0], "through": carve[1], "dropped": dropped}} if carve else {}),
         "in_response_to": message.id,
         "left_behind": {
             "open_issues": len(issues.list(project=project, status=OPEN)),
@@ -483,6 +498,18 @@ def fork_project(
         },
         "next": "a fork has no repo: set one before a Ship, and take a cut of its own",
     }
+
+
+def _carve_of(manifest: Manifest, raw) -> "tuple[str, str] | None":
+    """MS-92: `carve: {slice, through}` -- through is B or A (default A)."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or raw.get("slice") not in manifest.slices:
+        raise ServiceError(f"'carve' is {{slice, through}} with slice one of {sorted(manifest.slices)}")
+    through = raw.get("through", "A")
+    if through not in ("B", "A"):
+        raise ServiceError("'carve.through' is B or A: the deepest layer kept, for that slice only")
+    return raw["slice"], through
 
 
 def _require_message(inbox: Inbox, body: dict, expected_types=None):
