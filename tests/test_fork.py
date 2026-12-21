@@ -120,6 +120,21 @@ def test_a_fork_can_be_forked(store, prompts):
     assert status == 201
 
 
+def test_a_forks_own_founding_request_authorises_writes_below_intent(store, prompts):
+    """MS-95: the founding request produced the copied intent, so citing it for
+    an S is propagation, not a second origination (T2-01 stalled on this)."""
+    seed(store, prompts)
+    _, msg = post(store, prompts, "initiate", "a run", project="m-run1")
+    fork(store, prompts, mid=msg["message_id"])
+    _, got = call(store, prompts, "GET", f"/inbox/{msg['message_id']}")
+    assert "I-01" in got["resolution"]["produced"]
+    status, out = call(store, prompts, "POST", "/projects/m-run1/amendments", {
+        "slice": "listings", "in_response_to": msg["message_id"],
+        "entries": [comply({"layer": "S", "title": "another", "derives_from": ["A-01"]})],
+    })
+    assert status == 200, out
+
+
 def test_a_fork_needs_an_initiate_request(store, prompts):
     seed(store, prompts)
     _, msg = legacy(store, prompts, "correction", "not this", project="m")

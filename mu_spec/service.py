@@ -496,7 +496,11 @@ def fork_project(
                                      accept=sound if carve else None, drop=drop)
     except CarveRefused as exc:
         return {"refused": True, "project": name, "source": project, "reason": str(exc)}
-    inbox.record_produced(message.id, [f"project:{name}"])
+    # MS-95: the founding request produced the copied intent, so the fork's
+    # own initiate may be cited below I -- propagation, not a second origin.
+    intent = sorted((str(e.id) for e in store.load_graph(name).entries()
+                     if e.id.layer == INTENT), key=lambda i: parse(i).number)
+    inbox.record_produced(message.id, [f"project:{name}", *intent])
     entries = len(store.load_all(name))
     events.record(lc.FORKED, name, now_fn, refs=[project],
                   source=project, entries=entries)

@@ -307,7 +307,9 @@ def _tools() -> list[dict[str, Any]]:
             "fork_project",
             "Copy a project's live corpus to a new project `name`, so a run "
             "works on its own copy and the source stays frozen. Cite an "
-            "`initiate` request in `in_response_to`. Entries, slices, modules, "
+            "`initiate` request in `in_response_to`; it is recorded as having "
+            "produced the copied intent, so the fork's writes at any layer may "
+            "cite it as their founding request. Entries, slices, modules, "
             "labels and identifier numbering carry over. Requests, issues, "
             "lifecycle events, cuts and emissions do not: a fork starts with "
             "none of them, and `left_behind` reports what stayed on the "
