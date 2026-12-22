@@ -1,0 +1,239 @@
+SPEC VIEW -- requirements draft, v3
+2026-11-06, Andrey + mu-spec session. Requirements and baselines only.
+The page template comes next. Nothing is built.
+
+------------------------------------------------------------------------
+1. PROBLEM
+------------------------------------------------------------------------
+The spec is too large to read. To understand it, or a change to it, a
+person has to find the right document, read all of it as plain text and
+hold it in their head. Spec numbers do not tell them what actually
+changed in the logic. It is a bad surface to understand or rule from.
+
+------------------------------------------------------------------------
+2. GOAL
+------------------------------------------------------------------------
+A new main view per project: a dense, generated explanation of how the
+app is meant to function, built from the spec that already exists. It
+covers the business logic, the test logic and test cases, and the small
+details.
+
+It exists to compress. A person should understand the system without
+reading the entries.
+
+The page does not list what the spec is missing. A person sees gaps
+themselves by reading how the system works.
+
+All current views stay. Slices, waves, entry bodies and history live
+there and are not rebuilt here.
+
+------------------------------------------------------------------------
+3. WHAT THE DESIGN HAS TO SOLVE
+------------------------------------------------------------------------
+Generation costs money and tokens. That is expected and accepted: a model
+builds this page. The real questions are:
+
+  1. Keep the cost down by guiding the model well.
+  2. Keep the structure intact, so a person is never surprised about
+     where to find something.
+  3. Give the agent clear guidelines for making the page.
+
+Sec. 7 answers these.
+
+------------------------------------------------------------------------
+4. SHAPE: a status page and generated subpages
+------------------------------------------------------------------------
+STATUS PAGE (opens by default, the same shape on every project)
+  The baseline: where the project stands and what changed.
+SUBPAGES (generated, different on every project)
+  Where the understanding happens. A status page alone cannot explain
+  all of DARK's behaviour.
+
+------------------------------------------------------------------------
+5. THE BOUNDARY
+------------------------------------------------------------------------
+mu-spec computes. It never reasons. Explaining logic takes judgement, so
+a model writes it.
+
+  COMPUTED  mu-spec derives it from the graph on every request.
+  AUTHORED  The agent writes it and submits it through the HTTP API.
+            mu-spec stores it, checks its shape and serves it.
+
+The page is served on request, never a static file. Computed parts are
+live on every load. Authored parts change when a person presses
+regenerate. Regeneration never runs automatically.
+
+------------------------------------------------------------------------
+6. PAGE MAP
+------------------------------------------------------------------------
+STATUS PAGE
+S1  STATUS STRIP (computed)
+    Gate failures, unserved requirements, unassigned tests, stale
+    subpages, gates in force as one line (trying it; can go later). Plus
+    WHAT IS WAITING ON ME: counts of what needs review or a ruling, as a
+    strip that links out. Improving human review itself is separate work.
+    Also shows how much has changed since the last generation.
+
+S2  WHAT CHANGED (authored, on every regeneration)
+    What logic changed, in human words: what the system used to do and
+    what it does now.
+      - Prose, not spec numbers. No identifiers in the running text.
+      - Secondary line only: the layer it entered at and the blast
+        radius, named by area, not by id.
+      - The net change in logic, not a list of amendments.
+    "Since the last look" means since the last generation, project-wide.
+    There is no per-user tracking.
+
+S3  INTENT (computed, verbatim)
+
+S4  CODEBASE TREE
+    Folders and files as a file-system tree, computed from module
+    declarations, with where things are stored. Plain-words folder
+    descriptions are authored and laid over it.
+
+S5  SUBPAGE INDEX
+    Subpages with a one-line description and a stale mark.
+
+SUBPAGES
+- Each explains one part of the application or one abstraction level, and
+  stays separate from the others.
+- The set is project-specific, agreed between the person and the agent.
+    DARK: algorithms, data handling, reports, simulation runs, analytics.
+    A CRUD app: endpoints served, how each is handled, the verification
+    at each gate.
+- Subpages may follow slices or cut across them.
+- Each subpage covers the logic, its rules, gates and conditions, its
+  state machines, and the test cases that pin it down. Test cases are not
+  plain text.
+- The BEHAVIOUR <-> TEST MATRIX is its own subpage. It needs room.
+- Content goes past graphs: data flow, information flow and gate diagrams,
+  plus interactive components carrying real content. Example for DARK: a
+  hard-coded drone simulation showing how an algorithm behaves.
+
+EVERY SLICE IS EXPLAINED (a starting rule, reviewed after real use)
+Every slice gets data flow, information flow and gates slots, somewhere in
+the subpages. An empty slot shows "not explained". It is enforced by being
+visible; a submission is not refused for it.
+
+Dropped: derivation map, slices and waves, entry drill-down, short spec.
+Subpages replace the short spec.
+
+------------------------------------------------------------------------
+7. GENERATION
+------------------------------------------------------------------------
+7.1 The changelog lookup: the agent's retrieval
+    Retrieval is one lookup: what changed since the last generation. No
+    search and no embeddings, which fits the standing decision.
+    It returns: entries added and entries superseded (old and new body),
+    per layer; slice changes (splits, membership); and which subpages
+    cite anything that moved.
+
+    This is a third "what changed" cursor, next to the ones tracking
+    GitHub issues and shipped units. It is a small addition. The pattern
+    exists: `get_plan` takes a `since` mark built on manifest.allocation,
+    and spec_diff already takes a layer. Each generation stores a mark per
+    layer plus the lifecycle seq.
+
+    The lookup serves the agent. The person reads S2, not the lookup.
+
+7.2 Keeping the cost down
+    - Regenerate only what moved: subpages citing a changed entry, plus
+      S2. Everything else is kept as it is.
+    - The first generation is the expensive one, and the agent reads the
+      full corpus there. After that it reads only the changelog, plus the
+      bodies of entries it is rewriting.
+    - One regeneration is one run. S2 is written in it, not in a separate
+      session.
+    - Everything computed stays computed. The agent never spends tokens
+      restating a count, a tree or the intent.
+
+7.3 Keeping the structure intact
+    - The template owns the page map in sec. 6. The agent fills slots and
+      adds subpages. It cannot move or rename the fixed sections.
+    - Every subpage uses one frame, so subpages read alike even when
+      their content differs. Defining this frame is the template work.
+    - mu-spec checks shape at submission and refuses a broken one: an
+      unknown slot, a missing required slot, no citations, an unknown
+      cited id, an over-size section. These are definitional checks, not
+      metrics.
+
+7.4 Agent guidelines (baseline)
+    The brief the agent gets on every run: template, these guidelines,
+    the changelog, the current subpage list.
+    - Explain how the system behaves. Do not transcribe entries.
+    - Human words. No identifiers in reading text.
+    - Picture first. Reach for a diagram or interactive piece before a
+      paragraph.
+    - Dense. A person should not have to scroll past filler.
+    - Say only what the spec says. Do not invent behaviour, and do not
+      fill a gap with a guess. A gap stays visible as a gap.
+    - Do not list what is missing or give a verdict on the spec.
+    - Empty is allowed. "Not explained" beats filler.
+
+------------------------------------------------------------------------
+8. KEEPING AUTHORED CONTENT HONEST
+------------------------------------------------------------------------
+- Every authored subpage cites the entries it explains. A superseded
+  entry gets a new id, so a citation needs no revision number.
+- STALE is computed: a cited entry has been superseded. The page marks
+  itself stale and says which area moved. Stale also sets the regeneration
+  scope in 7.2.
+- Authored pages are append-only. A regeneration supersedes the old
+  version and keeps it.
+- Citations stay out of the reading text.
+- Stale blocks nothing.
+
+Limit: mu-spec can check that a page cites an entry, not that the page is
+right. An interactive simulation is the sharpest case: it can show
+behaviour the spec does not state, and a person could rule on that
+fiction. Interactive pieces are labelled as illustrations. Whether they
+are faithful stays a human judgement.
+
+------------------------------------------------------------------------
+9. CHAT
+------------------------------------------------------------------------
+A person can chat from the page with a session to ask about a detail or
+change the UI. The session changes pages only through the same authored
+API, so citations, shape checks and history still apply.
+
+------------------------------------------------------------------------
+10. CONSTRAINTS
+------------------------------------------------------------------------
+- Stdlib only on the server. Diagrams stored as text (Mermaid) and drawn
+  in the browser. A diagram that fails to parse shows its source and a
+  warning.
+- Interactive components are model-written JS. They run in a sandboxed
+  iframe with no network and no access to the console or its tokens.
+  This is not optional.
+- Storage stays behind storage.py. Authored pages never load on a normal
+  graph read.
+- OPEN, conflict found 11-07: the page contract in UNIT_CONTRACT.md allows no
+  external resources (one file, inline CSS and JS) and stored text never
+  becomes markup. Mermaid from a CDN breaks the first, and rendering stored
+  Mermaid or model-written JS must not break the second. The template work
+  settles this: inline a renderer or draw diagrams another way, and keep
+  authored content in a sandbox with no same-origin access.
+- Everything degrades: no subpages yet, or no reachable session, still
+  gives a working status page.
+
+------------------------------------------------------------------------
+11. NOT IN SCOPE
+------------------------------------------------------------------------
+- Redesigning human review.
+- A listing of what the spec fails to cover.
+- Slices, waves and entry views: exist already.
+- Automatic regeneration.
+
+------------------------------------------------------------------------
+12. OPEN, PARKED
+------------------------------------------------------------------------
+P1  Where sessions run. Parked by Andrey; structure comes first.
+    Option A, the processing unit runs them. Concern: how a long page gets
+    back to mu-spec, and information isolation.
+      Facts: the server has no request size cap, and a page can go up one
+      subpage at a time, so size is not a blocker. Isolation holds if the
+      session's only input is the brief in 7.4.
+    Option B, static sessions inside mu-spec. Concern: the unit contract
+      says this unit never calls a model or spawns a process. Option B
+      needs that line changed on purpose, by Andrey, first.
+P2  How chat works. Follows P1.
