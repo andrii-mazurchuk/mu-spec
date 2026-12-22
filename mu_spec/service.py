@@ -1227,6 +1227,7 @@ def _submit_amendment(
     # identifier and it is the one the entry will be committed under.
     allocated: list[Identifier] = []
     soft_caps: list[list[dict]] = []
+    kept_rules: list[int | None] = []
     for position, item in enumerate(items):
         if not isinstance(item, dict):
             raise ServiceError(f"entries[{position}] must be an object")
@@ -1240,9 +1241,17 @@ def _submit_amendment(
                 + ("; a slice is named once, on the amendment, as 'slice'"
                    if "slice" in unknown else "")
             )
+        # MS-96 (Andrey 12-22): an edits-only patch of an entry stored under
+        # an older epoch keeps that epoch and is held to its own old size, not
+        # to the caps -- so a pre-caps entry can still take a small fix.
+        grandfather = None
         if "edits" in item:
+            prior = next((e for e in existing if str(e.id) == str(item.get("supersedes"))), None)
+            if prior is not None and prior.rules < RULES_EPOCH:
+                grandfather = prior
             item = _expand_patch(position, item, existing)
             items[position] = item
+        kept_rules.append(grandfather.rules if grandfather is not None else None)
         layer = item.get("layer")
         if layer not in ALL_LAYERS:
             raise ServiceError(f"entry layer must be one of {ALL_LAYERS}")
@@ -1260,6 +1269,21 @@ def _submit_amendment(
             layer, str(item["title"]), str(item.get("body") or ""), str(item.get("purpose") or ""))
         if reaffirm_rules is not None:  # MS-38: a copy keeps its epoch; caps do not apply
             refusals, soft = [], []
+        elif grandfather is not None:
+            # Over its hard cap is fine as long as the field did not grow.
+            refusals = [
+                f"{field} would grow from {was} to {now} chars; a patch of "
+                f"{grandfather.id}, written before today's caps, may not grow past its "
+                "old size -- shrink it, or restate it within the caps"
+                for field, was, now, hard in (
+                    ("title", max(len(grandfather.title or ""), len(grandfather.display_title or "")),
+                     len(str(item["title"])), bodies.TITLE_CAPS[1]),
+                    ("body", len(grandfather.body or ""), len(str(item.get("body") or "")),
+                     bodies.CAPS[layer][1]),
+                    ("purpose", len(grandfather.purpose or ""), len(str(item.get("purpose") or "")),
+                     bodies.PURPOSE_CAPS[1]))
+                if now > hard and now > was
+            ]
         if refusals:
             raise ServiceError(f"entries[{position}]: " + "; ".join(refusals))
         soft_caps.append(soft)
@@ -1298,7 +1322,8 @@ def _submit_amendment(
                     else None
                 ),
                 claimed_preserving=item.get("preserves_interface") is True,
-                rules=reaffirm_rules[position] if reaffirm_rules is not None else RULES_EPOCH,
+                rules=(reaffirm_rules[position] if reaffirm_rules is not None
+                       else kept_rules[position] or RULES_EPOCH),
             )
         )
         if item.get("preserves_interface") is True and not item.get("supersedes"):
