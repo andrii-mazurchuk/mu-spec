@@ -3,14 +3,15 @@ import { useState } from "react"
 import { Panel, GenerationLine, PageHub, TopicList, StatusStrip, IntentPresentation, IntentList, ChangeList, SliceIndex } from "@/components/ui/spec"
 import { StateBlock } from "@/components/ui/state-block"
 import { useView, type Loaded } from "@/lib/view-store"
-import { writeView, type View } from "@/lib/view"
+import { plural, writeView, type Slice, type View } from "@/lib/view"
 
 export const HREF = {
   main: "#/overview", changes: "#/changes", slices: "#/slices", topics: "#/topics", view: (v: string) => `#/${v}`, slice: (name: string) => `#/slice?slice=${encodeURIComponent(name)}`, topic: (id: string) => `#/topic?page=${encodeURIComponent(id)}`, matrix: "#/matrix",
-  sliceByName: (name: string) => `#/slice?slice=${encodeURIComponent(name)}`,
-  // an entry opens in mu-spec's Read view, filtered to it in its own layer (as Spine's "Open in Read")
+  // a change whose area is "project" is the overview's: its link opens the overview, its comparison the intent
+  sliceByName: (name: string) => name === "project" ? "#/overview" : `#/slice?slice=${encodeURIComponent(name)}`,
+  // an entry opens in mu-spec's Read view, filtered to it in its own layer (the layer is the id's prefix)
   cite: (id: string) => `#/read?q=${encodeURIComponent(id)}&layer=${encodeURIComponent(id[0])}`,
-  version: (page: string) => `#/version?page=${encodeURIComponent(page)}`, compareByName: (name: string) => `#/version?page=${encodeURIComponent(name)}`,
+  version: (page: string) => `#/version?page=${encodeURIComponent(page)}`, compareByName: (name: string) => `#/version?page=${encodeURIComponent(name === "project" ? "intent" : name)}`,
   readIntent: "#/read?layer=I",
 }
 export const OVERVIEW = { label: "Overview", href: HREF.main }, SLICES_AT = { label: "All slices", href: HREF.slices }, TOPICS_AT = { label: "All topics", href: HREF.topics }
@@ -23,7 +24,7 @@ export const NOTHING: View = {
 }
 /** The page-wide notes every page shares: unreachable (offline) keeps what was read; an error before any answer says so. */
 export function loadNote(l: Loaded, what: string) {
-  if (l.status === "offline") return <StateBlock state="offline" message={`mu-spec not reachable since ${l.checked}. ${what} is as it was read at ${l.lastGood ?? l.checked}; nothing on it is refreshed.`} />
+  if (l.status === "offline") return <StateBlock state="offline" message={l.view && l.lastGood ? `mu-spec not reachable since ${l.checked}. ${what} is as it was read at ${l.lastGood}; nothing on it is refreshed.` : `mu-spec not reachable since ${l.checked}; nothing has been read yet.`} />
   return undefined
 }
 
@@ -33,7 +34,8 @@ export function loadNote(l: Loaded, what: string) {
 // generation: everything is new), stale marks where cites were superseded, everything read (one summary line).
 export default function Main() {
   const l = useView("main")
-  const v = l.view ?? NOTHING, waiting = !l.view
+  const v = l.view ?? NOTHING, waiting = !l.view, none = waiting && l.status !== "loading"
+  const NONE = <p className="m-0 text-muted-foreground">nothing read yet</p>
   const [read, setRead] = useState(false), [said, setSaid] = useState("")
   const empty = !waiting && !v.generated, loading = l.status === "loading", first = !!v.generated && v.generations.length <= 1
   const gens = read || empty || first ? [] : v.unread
@@ -49,7 +51,7 @@ export default function Main() {
   return (
     <PageFrame title={`Overview · ${v.project}`} meta="What the project is, what changed since you last read, and where to read on." rail={<div data-block="changes" className="flex min-h-0 flex-1 flex-col gap-2">
       <h2 className="m-0 text-base font-semibold">What changed{!(first || empty || loading || waiting || !gens.length) && <span className="ml-2 text-xs font-normal text-muted-foreground">{unread} unread{v.readMark && ` · since ${v.readMark}`}</span>}</h2>
-      {empty ? <p className="m-0 text-muted-foreground">not generated yet</p> : loading || waiting ? <StateBlock state="loading" message="" />
+      {empty ? <p className="m-0 text-muted-foreground">not generated yet</p> : none ? NONE : loading || waiting ? <StateBlock state="loading" message="" />
         : <ChangeList generations={gens} slices={v.slices} sliceHref={HREF.sliceByName} citeHref={HREF.cite} compareHref={HREF.compareByName} allHref={HREF.changes}
             firstGeneration={first} readAt={read ? "just now" : v.readMark ?? undefined} onMarkRead={markRead} compact limit={Infinity} listClassName="min-h-0 flex-1 overflow-y-auto" />}
       {said && <p role="alert" className="m-0 text-sm">{said}</p>}
@@ -57,30 +59,31 @@ export default function Main() {
       note={loadNote(l, "This page")}>
       <Panel title="Status of the corpus" block="status">
         {l.status === "error" ? <StateBlock state="error" message={`The overview could not be read: ${l.error ?? "mu-spec refused"} at ${l.checked}.`} lastGood={l.lastGood} onRetry={l.reload} />
+          : waiting ? <StateBlock state={none ? "offline" : "loading"} message={none ? "Nothing read yet: the status shows once mu-spec answers." : ""} />
           : <StatusStrip status={v.status} unread={unread} firstGeneration={first} loading={waiting} changesHref={HREF.changes} staleHref={staleSlice && HREF.slice(staleSlice.name)} layers={waiting ? undefined : v.layerTotals} />}
       </Panel>
       <Panel title="Pages" block="hub">
-        <PageHub entries={[
-          { group: "Changes", label: "All changes", href: HREF.changes, note: empty ? "none yet: never generated" : first ? "first generation: everything is new" : unread ? `${unread} unread in ${gens.length} generations` : "all read" },
-          { group: "Slices", label: "All slices", href: HREF.slices, note: `${v.slices.length} slices, ${entries} entries${empty ? "" : ` · ${v.slices.filter(s => s.stale).length} stale`} · distribution and layers` },
-          { group: "Topics", label: "All topics", href: HREF.topics, note: empty ? "none yet: never generated" : `${v.topics.length} topic pages` },
+        <PageHub entries={([
+          { group: "Changes", label: "All changes", href: HREF.changes, note: empty ? "none yet: never generated" : first ? "first generation: everything is new" : unread ? `${unread} unread in ${plural(gens.length, "generation")}` : "all read" },
+          { group: "Slices", label: "All slices", href: HREF.slices, note: `${plural(v.slices.length, "slice")}, ${plural(entries, "entry", "entries")}${empty ? "" : ` · ${v.slices.filter(s => s.stale).length} stale`} · distribution and layers` },
+          { group: "Topics", label: "All topics", href: HREF.topics, note: empty ? "none yet: never generated" : plural(v.topics.length, "topic page") },
           { group: "Coverage", label: "Behaviour → test matrix", href: HREF.matrix, note: v.behaviourTotal ? `${v.behaviourTotal} behaviours · ${v.behaviours.filter(b => b.tests === 0).length} untested` : "behaviours and their tests" },
           { group: "Read", label: "Read", href: HREF.view("read"), note: "the corpus word for word" },
           { group: "Modules", label: "Modules", href: HREF.view("modules"), note: "the codebase's modules" },
-        ]} />
+        ]).map(e => waiting ? { ...e, note: "—" } : e)} />
       </Panel>
       <Panel title="Intent" sub={empty ? `${v.intentEntries.length} intent entries, verbatim` : v.intent ? `written from ${v.intent.from}` : undefined} block="intent">
-        {waiting ? <StateBlock state="loading" message="" />
+        {none ? NONE : waiting ? <StateBlock state="loading" message="" />
           : empty || !v.intent ? <><p className="m-0 text-muted-foreground">not generated yet: the intent layer word for word, until the first generation writes the presentation</p><IntentList entries={v.intentEntries} href={HREF.cite} /></>
           : <IntentPresentation text={v.intent} citeHref={HREF.cite} readHref={HREF.readIntent} versionsHref={first ? undefined : HREF.version("intent")} stale={v.intentStale} />}
       </Panel>
       <Panel title="Topics" sub={`${v.topics.length} · quick access`} block="topics">
-        {loading || waiting ? <StateBlock state="loading" message="" /> : empty ? <p className="m-0 text-muted-foreground">not generated yet</p>
+        {none ? NONE : loading || waiting ? <StateBlock state="loading" message="" /> : empty ? <p className="m-0 text-muted-foreground">not generated yet</p>
           : !v.topics.length ? <TopicList topics={[]} href={HREF.topic} sliceHref={HREF.sliceByName} />
           : <><PageHub entries={v.topics.map(t => ({ group: t.illustration ? "Topic · illustration" : "Topic", label: t.title, href: HREF.topic(t.id), note: t.line }))} /><p className="m-0 text-xs"><a href={HREF.topics}>All topics →</a></p></>}
       </Panel>
       <Panel title="Slices" sub={`${v.slices.length}, in the order data flows`} block="slices">
-        {loading || waiting ? <StateBlock state="loading" message="" /> : <SliceIndex slices={v.slices} href={HREF.slice} generated={!empty} sumHref={HREF.slices} />}
+        {none ? NONE : loading || waiting ? <StateBlock state="loading" message="" /> : <SliceIndex slices={v.slices} href={HREF.slice} generated={!empty} sumHref={HREF.slices} />}
       </Panel>
     </PageFrame>
   )

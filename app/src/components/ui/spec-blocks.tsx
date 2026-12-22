@@ -1,4 +1,5 @@
 import type { Behaviour, Edge, Mark, Node, Rule } from "@/lib/view"
+import { framed } from "@/lib/view"
 import { useId } from "react"
 import { cn } from "@/lib/utils"
 import { Cites } from "@/components/ui/spec"
@@ -99,7 +100,7 @@ function Illustration({ srcDoc, controls, status }: { srcDoc?: string; controls?
         {status === "starting" ? <p className="m-0 text-muted-foreground">Starting the illustration…</p>
           : status === "failed" ? <p role="alert" className="m-0">The illustration failed to start. The explanation above is complete without it.</p>
           : status === "missing" ? <p className="m-0 text-muted-foreground">No illustration: it was refused at submit (over size). The explanation reads in full.</p>
-          : <iframe title="Illustration" sandbox="allow-scripts" srcDoc={srcDoc ?? ""} className="block h-48 w-full border-0" />}
+          : <iframe title="Illustration" sandbox="allow-scripts" srcDoc={framed(srcDoc ?? "")} className="block h-48 w-full border-0" />}
         {controls && !status && <p className="m-0 mt-2 text-xs text-muted-foreground">{controls}</p>}
       </div>
     </section>
@@ -122,7 +123,7 @@ function CoverageTable({ behaviours, total, sliceHref, citeHref }: { behaviours:
           <tr key={b.id} className="border-b align-top"><td className="py-1 pr-3 whitespace-nowrap"><a href={citeHref(b.id)} className="font-mono">{b.id}</a></td><td className="py-1 pr-3">{b.says}</td>
             <td className="py-1 pr-3 whitespace-nowrap">{b.slice && <a href={sliceHref(b.slice)}>{b.slice}</a>}</td><td className="py-1 tabular-nums">{b.tests ?? "–"}</td></tr>))}</tbody>
       </table></div>
-      <p className="m-0 text-xs text-muted-foreground">{tested.length < total - untested.length && <>Showing {tested.length} of {total - untested.length} tested. </>}A dash in Tests: the count per behaviour waits on a mu-spec read.</p>
+      <p className="m-0 text-xs text-muted-foreground">{tested.length < total - untested.length && <>Showing {tested.length} of {total - untested.length} tested. </>}{tested.some(b => b.tests === null) && "A dash in Tests: the count per behaviour waits on a mu-spec read."}</p>
     </div>
   )
 }
@@ -153,8 +154,7 @@ function SliceBars({ slices, layers, href }: { slices: { id: string; name: strin
           </div>)
       })}
       {layers && <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        {(["B", "A", "S"] as const).map(l => <span key={l} className="inline-flex items-center gap-1"><span aria-hidden className={cn("inline-block h-2.5 w-4 rounded-full", LAYER[l])} />{{ B: "behaviour", A: "architecture", S: "spec" }[l]}</span>)}
-        <span>· layer split: SAMPLE until mu-spec's per-slice layer read exists</span></p>}
+        {(["B", "A", "S"] as const).map(l => <span key={l} className="inline-flex items-center gap-1"><span aria-hidden className={cn("inline-block h-2.5 w-4 rounded-full", LAYER[l])} />{{ B: "behaviour", A: "architecture", S: "spec" }[l]}</span>)}</p>}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react"
 import { clock, loadView, ReadError, type VersionData, type View } from "@/lib/view"
-import { useStore } from "@/lib/api"
+import { getStore, onStore, useStore } from "@/lib/api"
 
 // The one store every spec-view page reads. In the product it holds mu-spec's answer for the project in the address
 // (?project=; on the port, mu-spec's own store supplies the project); in the review harness, review.tsx installs a
@@ -41,12 +41,25 @@ async function load(project: string) {
   }
 }
 
+// The shell's poll (every 10 s) and its refresh button re-read the spec view too, so the shell's "updated" stamp is
+// true here. Only while a spec page is mounted, at most one load in flight, and only on an answer or a failure the
+// shell has not already passed on.
+let mounted = 0, inFlight = false, seen = ""
+onStore(() => {
+  const s = getStore(), mark = `${s.updated}|${s.error}`
+  if (!mounted || provider || inFlight || mark === seen || !s.project || s.project !== current.project) return
+  seen = mark
+  inFlight = true
+  void load(s.project).finally(() => { inFlight = false })
+})
+
 /** The data and the load state for one page. `page` names the page (review fixtures differ per page). The project is
  *  mu-spec's own current one (lib/api: the shell's project picker), so the spec view follows a project switch. */
 export function useView(page: string): Loaded {
   const snap = useSyncExternalStore(f => { subs.add(f); return () => subs.delete(f) }, () => current)
   const shell = useStore(), project = shell.project
   useEffect(() => { if (!provider && project && project !== current.project) void load(project) }, [project])
+  useEffect(() => { mounted++; return () => { mounted-- } }, [])
   useEffect(() => { requestAnimationFrame(() => document.documentElement.setAttribute("data-ready", "")) }, [])
   if (provider) return provider(page)
   if (!project && !current.project) {

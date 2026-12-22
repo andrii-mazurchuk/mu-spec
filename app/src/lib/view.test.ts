@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { adapt, diffSlice, scope, type COverview, type CGeneration } from "./view"
+import { adapt, diffSlice, framed, plural, scope, type COverview, type CGeneration } from "./view"
 
 const T = new Date(2026, 10, 24, 7, 40).getTime() / 1000
 const overview: COverview = {
@@ -51,4 +51,14 @@ test("diffSlice marks changed, added and removed parts; unchanged sections are n
   expect(flow.kind === "diagram" && [flow.nodes[1].mark, flow.nodes[1].was, flow.note]).toEqual(["changed", "b", "1 node changed"])
   expect(rules.kind === "rules" && rules.rows.map(r => r.mark)).toEqual(["changed", "added", "removed"])
   expect(diffSlice(now, now).every(x => !x.changed)).toBe(true)
+})
+
+test("every illustration frame starts with the no-network policy, whatever the model wrote", () => {
+  const doc = framed('<meta http-equiv="Content-Security-Policy" content="default-src *"><script>fetch("https://x")</script>')
+  expect(doc.indexOf("Content-Security-Policy")).toBeLessThan(doc.indexOf("default-src *"))
+  expect(doc.startsWith(`<meta http-equiv="Content-Security-Policy" content="default-src 'none';`)).toBe(true)
+})
+
+test("plural agrees", () => {
+  expect([plural(0, "generation"), plural(1, "generation"), plural(2, "topic page")]).toEqual(["0 generations", "1 generation", "2 topic pages"])
 })

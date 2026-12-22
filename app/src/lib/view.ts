@@ -82,7 +82,15 @@ export const day = (t: number) => { const d = new Date(t * 1000); return `${d.ge
 export const clock = (d = new Date()) => `${two(d.getHours())}:${two(d.getMinutes())}`
 /** Why a slot is stale, in one line: "cites B-18, superseded since: run-record changed" (+ how many more). */
 export const staleReason = (s: CStale[]) => s.length ? `cites ${s[0].cite}, superseded since: ${s[0].area} changed${s.length > 1 ? ` (and ${s.length - 1} more)` : ""}` : undefined
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`
+/** "1 slice", "2 slices", "0 topic pages": a count and its noun, agreed. */
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+/** A generation as every page names it: its time and its number, so two in the same minute stay apart. */
+export const genLabel = (g: { n: number; at: string }) => `${g.at} (#${g.n})`
+
+// The illustration frame's own policy, first in every srcdoc (contract v2, tier 3): no network, no frames, no forms;
+// only the frame's inline script and style run. A later policy in the model's code can only narrow it, never widen it.
+export const FRAME_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">`
+export const framed = (srcdoc: string) => FRAME_CSP + srcdoc
 /** "B, S · 4 entries · experiment-definition, run-record"; one area reads "… only" when it is the change's own. */
 export const scope = (s: CGeneration["changes"][number]["scope"], area: string) =>
   `${s.layers.join(", ")} · ${s.entries} ${s.entries === 1 ? "entry" : "entries"} · ${s.areas.length === 1 && s.areas[0] === area ? `${area} only` : s.areas.join(", ")}`
@@ -215,7 +223,8 @@ export function diffTopic(was: TopicPage | undefined, now: TopicPage): Section[]
 }
 
 /** What the version page draws: the page compared, its two generations, the sections with their differences. */
-export type VersionData = { page: string; previous: string | null; current: string; generations: string[]; sections: Section[]; stale?: string }
+export type Gen = { n: number; at: string }
+export type VersionData = { page: string; previous: Gen | null; current: Gen; generations: Gen[]; sections: Section[]; stale?: string }
 
 // ---------- reads and writes ----------
 export class ReadError extends Error {

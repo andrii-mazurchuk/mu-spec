@@ -2,6 +2,7 @@ import { useId, useState } from "react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import type { Generation, Slice, Slots } from "@/lib/view"
+import { genLabel, plural } from "@/lib/view"
 
 // Main-page parts of the generated spec view (02-spec S01–S05, S11). Computed figures come in as props from mu-spec's
 // reads; authored text comes in as props from the stored generation. Stored text is rendered as text, never markup.
@@ -19,11 +20,11 @@ function StaleMark({ reason }: { reason?: string }) {
 /** When the authored parts were generated, what that covered, and regenerate (not connected until generation is decided). */
 /** When the authored parts were generated, and on the overview the way to regenerate (J08). Regenerate only records a
  *  request in mu-spec's queue; a session on pu picks it up. Without `onRegenerate` it is not connected (disabled). */
-function GenerationLine({ at, covered, regenerate }: { at: string | null; covered?: string; regenerate?: { pending?: boolean; onRegenerate?: () => void } }) {
+function GenerationLine({ at, covered, uncovered, regenerate }: { at: string | null; covered?: string; uncovered?: number; regenerate?: { pending?: boolean; onRegenerate?: () => void } }) {
   const why = !regenerate?.onRegenerate ? "not connected yet" : regenerate.pending ? "requested · waiting for a session" : ""
   return (
     <span className="text-sm">
-      {at ? <>Generated {at}{covered && ` · covered ${covered}`}</> : "Never generated"}
+      {at ? <>Generated {at}{uncovered ? ` · not covered by generation ${uncovered}` : covered && ` · covered ${covered}`}</> : "Never generated"}
       {regenerate && <><Button data-block="regenerate" variant="outline" size="sm" disabled={!!why} onClick={regenerate.onRegenerate} aria-describedby={why ? "regenerate-why" : undefined}
         title={why ? `Regenerate: ${why}` : "Ask for a new generation"} className="ml-3 border-primary font-semibold">Regenerate</Button>
         {why && <span id="regenerate-why" className="ml-1 text-xs text-muted-foreground">{why}</span>}</>}
@@ -128,14 +129,14 @@ function ChangeList({ generations, slices, sliceHref, citeHref, compareHref, all
   return (
     <div className="flex min-h-0 flex-col">
       <p className="m-0 text-xs text-muted-foreground">
-        {generations.length} generations, {count} changes: {generations.map(g => `${g.at} (${g.changes.length})`).join(" · ")}
+        {plural(generations.length, "generation")}, {plural(count, "change")}: {generations.map(g => `${genLabel(g)}: ${g.changes.length}`).join(" · ")}
         {hidden > 0 && <> · showing the newest {limit}; <a href={allHref}>{hidden} more in all changes</a></>}
       </p>
       <div data-block="changelist" className={listClassName}>{shown.map(g => (
-        <section key={g.at} aria-label={`Generation ${g.at}`} className="border-t py-2">
-          <h3 className="m-0 text-sm font-semibold">Generation {g.at} · {g.changes.length} changes · {g.note}</h3>
+        <section key={g.n} aria-label={`Generation ${genLabel(g)}`} className="border-t py-2">
+          <h3 className="m-0 text-sm font-semibold">Generation {genLabel(g)} · {plural(g.changes.length, "change")} · {g.note}</h3>
           {g.shown.length ? <ChangeRows changes={g.shown} slices={slices} sliceHref={sliceHref} citeHref={citeHref} compareHref={compareHref} compact={compact} />
-            : <p className="m-0 text-xs"><a href={allHref}>its {g.changes.length} changes are in all changes</a></p>}
+            : <p className="m-0 text-xs"><a href={allHref}>its {plural(g.changes.length, "change")} {g.changes.length === 1 ? "is" : "are"} in all changes</a></p>}
           {g.shown.length > 0 && g.shown.length < g.changes.length && <p className="m-0 pt-1 text-xs"><a href={allHref}>{g.changes.length - g.shown.length} more from this generation in all changes</a></p>}
         </section>))}</div>
       <p className="m-0 mt-2 flex flex-wrap items-baseline gap-3 text-sm">
@@ -153,7 +154,7 @@ function Folded({ count, children }: { count: number; children: React.ReactNode 
   return <>
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} aria-controls={id} className="inline-flex min-h-6 items-center gap-1 self-start rounded-sm text-xs underline outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
       <span aria-hidden className={cn("inline-block no-underline transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none", open && "rotate-90")}>▸</span>
-      {open ? "hide" : "show"} its {count} changes</button>
+      {open ? "hide" : "show"} its {plural(count, "change")}</button>
     {open && <div id={id} className="flex flex-col animate-in fade-in duration-(--duration-fast) ease-(--ease-out) motion-reduce:animate-none">{children}</div>}
   </>
 }
@@ -166,8 +167,8 @@ function GenerationHistory({ generations, first, slices, sliceHref, citeHref, co
   return (
     <div className="flex flex-col gap-4">
       {generations.map((g, i) => (
-        <section key={g.at} data-block={`gen-${i}`} className="flex flex-col gap-1 rounded-lg border bg-card p-4">
-          <h2 className="m-0 text-base font-semibold">Generation {g.at}<span className="ml-2 text-xs font-normal text-muted-foreground">{g.changes.length ? `${g.changes.length} changes · ` : ""}{g.note}</span></h2>
+        <section key={g.n} data-block={`gen-${i}`} className="flex flex-col gap-1 rounded-lg border bg-card p-4">
+          <h2 className="m-0 text-base font-semibold">Generation {genLabel(g)}<span className="ml-2 text-xs font-normal text-muted-foreground">{g.changes.length ? `${plural(g.changes.length, "change")} · ` : ""}{g.note}</span></h2>
           {loading ? <div role="status" aria-busy="true" aria-label="loading changes" className="flex flex-col gap-1.5">{g.changes.map((_, j) => <span key={j} className="flex flex-col gap-1 border-b py-1"><span className="block h-4 w-3/4 rounded-sm bg-muted" /><span className="block h-3 w-1/3 rounded-sm bg-muted" /></span>)}</div>
             : !g.changes.length ? <p className="m-0 text-muted-foreground">changes not explained: the change lines for this generation were refused at submit</p>
             : g.read ? <Folded count={g.changes.length}>{rows(g)}</Folded>
@@ -202,7 +203,7 @@ function SliceIndex({ slices, href, generated = true, layers, sumHref }: { slice
           {layers && <><td className="py-2 pr-2">{layers[s.id] ? REACHED(layers[s.id]) : "–"}</td><td className="py-2 pr-2 text-right whitespace-nowrap tabular-nums">{layers[s.id]?.join(" · ") ?? "–"}</td></>}
           <td className="py-2 pr-2 text-xs">{generated ? slotText(s.slots) : "—"}</td>
           <td className="py-2 text-right tabular-nums">{s.entries}</td>
-          {layers && <td className="py-2 pl-2 text-right text-xs text-muted-foreground">–</td>}
+          {layers && <td className="py-2 pl-2 text-right tabular-nums">{s.tests ?? <span className="text-xs text-muted-foreground">–</span>}</td>}
         </tr>))}</tbody>
       {(generated || !sumHref) && <tfoot><tr data-block={sumHref ? "sliceSum" : undefined} className="align-top">
         <td /><td className="py-2 pr-2"><b>All {slices.length} slices</b>{sumHref && <span className="text-xs text-muted-foreground"> · <a href={sumHref}>distribution and layers →</a></span>}</td>

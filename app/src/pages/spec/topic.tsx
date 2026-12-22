@@ -12,6 +12,8 @@ export default function Topic() {
   const v = l.view ?? NOTHING, loading = l.status === "loading" || !l.view
   const asked = new URLSearchParams(location.hash.split("?")[1] ?? "").get("page")
   const t = v.topicPages[asked ?? ""] ?? Object.values(v.topicPages)[0]
+  if (!t && !loading && v.failed.some(p => p.includes("/view/pages")))
+    return <PageFrame title="Topic" crumbs={[OVERVIEW, TOPICS_AT, { label: "Topic" }]} generation={<GenerationLine at={v.generated?.at ?? null} covered={v.generated?.covered} />} note={<StateBlock state="partial" message="The topic pages could not be read: mu-spec refused the pages read." onRetry={l.reload} />}><Panel title="Topic" block="explanation"><p className="m-0 text-muted-foreground">could not be read</p></Panel></PageFrame>
   if (!t && !loading)
     return <PageFrame title="No topic pages yet" crumbs={[OVERVIEW, TOPICS_AT, { label: "No topic pages yet" }]} generation={<GenerationLine at={v.generated?.at ?? null} covered={v.generated?.covered} />} note={<StateBlock state="empty" message="No topic pages yet." />}><Panel title="No topic pages yet" block="explanation"><p className="m-0">Topic pages are agreed between you and the agent for this project; none exists yet. The status page lists none.</p></Panel></PageFrame>
   const frame = l.review?.illustration ?? (l.status === "error" ? "failed" : undefined)

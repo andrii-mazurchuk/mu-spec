@@ -16,15 +16,18 @@ export default function Slice() {
   const s = v.slices[i], d = s && v.sliceDetail[s.name]
   const prev = v.slices[i - 1], next = v.slices[i + 1]
   const gen = !!v.generated && !!d, loading = l.status === "loading" || !l.view, failed = l.status === "error"
+  const pagesFailed = v.failed.some(p => p.includes("/view/pages")), uncovered = !!v.generated && !d && !pagesFailed
   if (!s) return <PageFrame title="No slices" note={loadNote(l, "This slice")}><div data-block="where" className="rounded-sm border p-3"><p className="m-0">{loading ? "Reading the slices…" : "mu-spec reports no slices for this project."}</p></div></PageFrame>
   const body = (title: string, has: boolean, cites: string[] | undefined, content: React.ReactNode, first = false) =>
     loading ? <Block title={title} citeHref={HREF.cite}><StateBlock state="loading" message="" /></Block>
       : failed ? <Block title={title} citeHref={HREF.cite}><p className="m-0 text-muted-foreground">could not be read: see the note above</p></Block>
+      : pagesFailed ? <Block title={title} citeHref={HREF.cite}><p className="m-0 text-muted-foreground">could not be read: see the note above</p></Block>
+      : uncovered ? <Block title={title} citeHref={HREF.cite}><p className="m-0 text-muted-foreground">not explained by any generation yet</p></Block>
       : !gen ? <Block title={title} citeHref={HREF.cite}><p className="m-0 text-muted-foreground">not generated yet</p></Block>
       : <Block title={title} cites={cites} citeHref={HREF.cite} empty={!has}>{first && d.stale && <StateBlock state="stale" message={d.stale} />}{content}</Block>
   return (
-    <PageFrame title={`${i + 1} · ${s.name}`} crumbs={[OVERVIEW, SLICES_AT, { label: `${i + 1} ${s.name}` }]} meta={<>{s.entries} entries{gen && <> · <a href={HREF.version(s.name)}>versions: compare with the previous generation</a></>}</>} generation={<GenerationLine at={gen ? v.generated!.at : null} covered={gen ? v.generated!.covered : undefined} />}
-      note={failed ? <StateBlock state="error" message={`The explanations for this slice could not be read: ${l.error ?? "mu-spec refused"} at ${l.checked}.`} lastGood={l.lastGood} onRetry={l.reload} /> : loadNote(l, "This slice")}>
+    <PageFrame title={`${i + 1} · ${s.name}`} crumbs={[OVERVIEW, SLICES_AT, { label: `${i + 1} ${s.name}` }]} meta={<>{s.entries} entries{gen && <> · <a href={HREF.version(s.name)}>versions: compare with the previous generation</a></>}</>} generation={<GenerationLine at={v.generated?.at ?? null} covered={v.generated?.covered} uncovered={uncovered ? v.generated!.n : undefined} />}
+      note={failed ? <StateBlock state="error" message={`The explanations for this slice could not be read: ${l.error ?? "mu-spec refused"} at ${l.checked}.`} lastGood={l.lastGood} onRetry={l.reload} /> : pagesFailed ? <StateBlock state="partial" message="The explanations could not be read: mu-spec refused the pages read. The counts on this page are current." onRetry={l.reload} /> : loadNote(l, "This slice")}>
       <div data-block="where" className="rounded-sm border p-3">
         <SliceNav position={i + 1} total={v.slices.length}
           prev={prev && { href: HREF.slice(prev.name), label: `${i} ${prev.name}` }} next={next && { href: HREF.slice(next.name), label: `${i + 2} ${next.name}`, stale: next.stale }}
