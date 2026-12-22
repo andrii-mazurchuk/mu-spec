@@ -1000,9 +1000,13 @@ def preview_amendment(
     with scratch_dir() as tmp:
         scratch = store.scratch(project, Path(tmp) / "after")
         shipped = _shipped(scratch, project)
-        # The world before, kept whole so only the units the amendment can
-        # move are rendered, after it is known which those are.
-        pristine = scratch.scratch(project, Path(tmp) / "before") if shipped[0] else None
+        # The world before is the live store itself, not a second copy: its
+        # parses are memoised across calls, so an author's run of dry runs
+        # pays for "before" once (MS-97; a copy at a fresh path missed every
+        # time, ~1.6 s of a 4.5 s dry run on project mu-spec).
+        # ponytail: a write landing mid-preview shifts "before" by that write;
+        # would_ship is advisory, so take a snapshot lock if it ever matters.
+        pristine = store if shipped[0] else None
         try:
             result = _submit_amendment(scratch, _ReadOnly(inbox), project, body,
                                        None, now_fn, _ReadOnly(issues))
