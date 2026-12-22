@@ -71,3 +71,55 @@ def test_old_over_cap_entry_still_gates_sound(store, prompts):
     assert status == 200 and gates["sound"] is True
     status, entry = call(store, prompts, "GET", "/projects/m/entries/S-01")
     assert status == 200 and len(entry["body"]) == 30_000
+
+
+def _old_over_cap(store, prompts):
+    """S-01 rewritten as a pre-caps (epoch-1) record, over every hard cap."""
+    mid = seed(store, prompts)
+    path = next(p for p in (store._root / "m").rglob("*.jsonl")
+                if '"id": "S-01"' in p.read_text(encoding="utf-8"))
+    lines = path.read_text(encoding="utf-8").splitlines()
+    rec = json.loads(next(l for l in lines if '"id": "S-01"' in l))
+    rec["body"] = "y" * 30_000 + "\nTWO_OWNERS ends here."
+    rec["title"] = "z" * 400
+    rec.pop("rules", None)
+    path.write_text("\n".join(json.dumps(rec) if '"id": "S-01"' in l else l
+                              for l in lines) + "\n", encoding="utf-8")
+    return mid
+
+
+def patch(store, prompts, mid, edits, **extra):
+    return call(store, prompts, "POST", "/projects/m/amendments", {
+        "in_response_to": mid, "slice": "listings",
+        "entries": [{"supersedes": "S-01", "edits": edits, **extra}]})
+
+
+def test_grandfathered_patch_that_does_not_grow_is_admitted_and_keeps_its_epoch(store, prompts):
+    """MS-96 (Andrey 12-22, S-523): an edits-only patch of a pre-caps entry is
+    held to its own old size, not the caps, and keeps the old epoch."""
+    mid = _old_over_cap(store, prompts)
+    status, out = patch(store, prompts, mid, [{"old": "ends here.", "new": "ends here"}])
+    assert status == 200, out
+    (new,) = out["created"]
+    entry = next(e for e in store.load_all("m") if str(e.id) == new)
+    assert entry.rules == 1 and len(entry.title) == 400
+    assert entry.body.endswith("ends here")
+    _, gates = call(store, prompts, "GET", "/projects/m/gates")
+    assert gates["sound"] is True
+
+
+def test_grandfathered_patch_may_not_grow(store, prompts):
+    mid = _old_over_cap(store, prompts)
+    status, out = patch(store, prompts, mid, [{"old": "ends here.", "new": "ends here, and more."}])
+    assert status == 400 and "grow" in out["error"]
+    status, out = patch(store, prompts, mid, [{"old": "ends", "new": "stops"}], title="w" * 401)
+    assert status == 400 and "grow" in out["error"]
+
+
+def test_a_full_restate_of_a_pre_caps_entry_still_meets_the_caps(store, prompts):
+    mid = _old_over_cap(store, prompts)
+    status, out = call(store, prompts, "POST", "/projects/m/amendments", {
+        "in_response_to": mid, "slice": "listings",
+        "entries": [{"layer": "S", "supersedes": "S-01", "derives_from": ["A-01"],
+                     "title": "z" * 400, "body": "y" * 30_000}]})
+    assert status == 400 and "hard cap" in out["error"]
