@@ -1921,6 +1921,16 @@ def test_every_route_an_agent_could_call_is_declared(store, prompts):
         "set_delegation": None,
         "get_delegation": "get_delegation",
         "auto_ship": "auto_ship",
+        # The spec view: sessions read it and write generations; the read
+        # mark is a person's ("I have read up to here"), so it is withheld.
+        "view_overview": "get_view_overview",
+        "view_coverage": "get_view_coverage",
+        "view_request": "request_view_regenerate",
+        "view_requests": "list_view_requests",
+        "view_submit": "submit_view_generation",
+        "view_generations": "list_view_generations",
+        "view_pages": "get_view_pages",
+        "view_read": None,
         "record_audit": "record_audit",
         # The unit-wide log exists for whoever traces a bad write afterwards,
         # a person reading the change log. No agent needs it to do work, and

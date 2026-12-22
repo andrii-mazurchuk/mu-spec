@@ -27,9 +27,10 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from mu_spec import (
     body as bodies, dashboard, docs, emit as emitting, github, lifecycle as lc, service, units,
+    view,
 )
 from mu_spec.service import AUDIT_LAYERS, AUDIT_OUTCOMES, CARVE_LAYERS, ServiceError
-from mu_spec.identifiers import ALL_LAYERS, INTENT, LAYER_NAMES, SEPARATOR_CLASS
+from mu_spec.identifiers import ALL_LAYERS, INTENT, LAYER_NAMES, SEPARATOR_CLASS, TEST
 from mu_spec.inbox import Inbox, InboxError, TYPES
 from mu_spec.issues import KINDS as ISSUE_KINDS, STATUSES as ISSUE_STATUSES
 from mu_spec.issues import IssueError, IssueLog
@@ -856,6 +857,96 @@ def _tools() -> list[dict[str, Any]]:
             {"project": s},
             ("project",),
         ),
+        # The generated spec view (docs/SPEC_VIEW_CONTRACT.md). mu-spec never
+        # writes a page; a view session does, through submit_view_generation.
+        tool(
+            "get_view_overview",
+            "Everything the spec view's Overview draws, in one read: the "
+            "corpus status (gates, findings by kind, unserved, unassigned "
+            "tests, what waits on a person, stale pages), live entries per "
+            "layer, the I entries verbatim, every slice in reading order with "
+            "its B/A/S counts, deepest layer reached and test count, plus the "
+            "latest authored slots (intent, slice one-liners, which slice "
+            "slots are explained, topics) with their stale marks, the latest "
+            "generation, unread counts, the read mark and any pending "
+            "regenerate request. Every number is computed on this call.",
+            "GET", "/projects/{project}/view/overview", {"project": s}, ("project",),
+        ),
+        tool(
+            "get_view_coverage",
+            "The behaviour -> test matrix: every live behaviour with the "
+            "number of live tests reachable down B -> A -> S -> T, untested "
+            "first, plus totals and unassigned tests. Computed.",
+            "GET", "/projects/{project}/view/coverage", {"project": s}, ("project",),
+        ),
+        tool(
+            "request_view_regenerate",
+            "Ask for the spec view to be regenerated. Records a request "
+            "(`vr-N`); a session run elsewhere picks it up. While one is "
+            "pending, asking again returns the same request "
+            "(`replayed: true`). mu-spec writes no page itself.",
+            "POST", "/projects/{project}/view/requests",
+            {"project": s, "kind": {"type": "string", "enum": ["regenerate"]}},
+            ("project", "kind"),
+        ),
+        tool(
+            "list_view_requests",
+            "The spec view's request queue: each `{id, kind, status, at}`, "
+            "status `pending` or `resolved` (with the generation `by` that "
+            "answered it). `status=pending` is the work waiting for a view "
+            "session.",
+            "GET", "/projects/{project}/view/requests",
+            {"project": s, "status": {"type": "string", "enum": ["pending", "resolved"]}},
+            ("project",),
+        ),
+        tool(
+            "submit_view_generation",
+            "Write one generation of the spec view: ONLY the slots that "
+            "moved; a slot not sent keeps its last version. Cite the pending "
+            "request it answers in `in_response_to` (it resolves it); "
+            "`covered` lists the slices it covered. Slots: `intent` "
+            "{headline, body:[para], cites}; `changes` [{area: slice|"
+            "'project', text, cites}] (never on the first generation); "
+            "`slice_index` {order:[slice], lines:{slice:{text, cites}}}; "
+            "`slice:<name>` {responsibility:{body:[para], cites}, data_flow?, "
+            "info_flow?, gates?:[rule], rules:[rule]}; `topics` [{id, title, "
+            "line, cites}]; `topic:<id>` {blocks:[block], illustration?:"
+            "{srcdoc, controls}}. A diagram is a CHAIN {nodes:[{label}], "
+            "edges:[{label}], cites} with one edge fewer than nodes; a rule is "
+            "{name, says, cites} (a case is a rule row); a block is {type: "
+            "text|diagram|rules, title, ...}. Every text item cites >= 1 live "
+            "entry; cites go in `cites`, never an identifier in the reading "
+            "text. Caps (chars): headline 120, intent body 1200, change line "
+            "160 (1400 total), slice line 240, responsibility 1600, diagram "
+            "400, gates 600, rules 2400, topic title 80 / line 160, blocks 4000, "
+            "block title 80, controls 200, srcdoc 60000. Never write a number "
+            "a reader could get from the graph: counts are computed on load. "
+            "One refusal (a 400 naming slot and rule) refuses the whole "
+            "generation; nothing is stored.",
+            "POST", "/projects/{project}/view/generations",
+            {"project": s, "in_response_to": s,
+             "covered": {"type": "array", "items": {"type": "string"}},
+             "slots": {"type": "object"}},
+            ("project", "in_response_to", "slots"),
+        ),
+        tool(
+            "list_view_generations",
+            "Every spec-view generation, newest first: `{n, at, covered, "
+            "in_response_to, read_at, changes}`, each change line with a "
+            "computed `scope` {layers, entries, areas} from its cites.",
+            "GET", "/projects/{project}/view/generations", {"project": s}, ("project",),
+        ),
+        tool(
+            "get_view_pages",
+            "Every authored spec-view slot as of generation `as_of` (default "
+            "the latest): per slot `{n, value, stale}`, where `n` is the "
+            "generation that wrote it and `stale` lists each cite retired "
+            "since, with its live successor (`now`) and that successor's "
+            "slice (`area`). Read this before regenerating: re-write only "
+            "stale or moved slots.",
+            "GET", "/projects/{project}/view/pages",
+            {"project": s, "as_of": {"type": "integer"}}, ("project",),
+        ),
         tool(
             "get_plan",
             "The spec-level diff since a mark, resolved into a write set "
@@ -1645,6 +1736,15 @@ _ROUTES: list[tuple[str, "re.Pattern[str]", str]] = [
     # Spec to code.
     ("POST", re.compile(rf"^/projects/{_P}/modules$"), "declare_module"),
     ("GET", re.compile(rf"^/projects/{_P}/modules$"), "list_modules"),
+    # The generated spec view (docs/SPEC_VIEW_CONTRACT.md).
+    ("GET", re.compile(rf"^/projects/{_P}/view/overview$"), "view_overview"),
+    ("GET", re.compile(rf"^/projects/{_P}/view/coverage$"), "view_coverage"),
+    ("POST", re.compile(rf"^/projects/{_P}/view/requests$"), "view_request"),
+    ("GET", re.compile(rf"^/projects/{_P}/view/requests$"), "view_requests"),
+    ("POST", re.compile(rf"^/projects/{_P}/view/generations$"), "view_submit"),
+    ("GET", re.compile(rf"^/projects/{_P}/view/generations$"), "view_generations"),
+    ("GET", re.compile(rf"^/projects/{_P}/view/pages$"), "view_pages"),
+    ("POST", re.compile(rf"^/projects/{_P}/view/read$"), "view_read"),
     ("GET", re.compile(rf"^/projects/{_P}/plan$"), "plan"),
     ("POST", re.compile(rf"^/projects/{_P}/audit$"), "audit"),
     ("GET", re.compile(rf"^/projects/{_P}/review$"), "review"),
@@ -2253,6 +2353,9 @@ def _handle(
         if name == "list_modules":
             return 200, JSON, json.dumps(service.list_modules(store, project))
 
+        if name and name.startswith("view_"):
+            return _view(name, store, project, body, query, now_fn, inbox, issues)
+
         if name == "plan":
             result = service.get_plan(store, project, query.get("since"))
             return (200 if result["issued"] else 409), JSON, json.dumps(result)
@@ -2315,6 +2418,33 @@ def _handle(
                 json.dumps({"error": str(exc), **getattr(exc, "extra", {})}))
 
     return 500, JSON, json.dumps({"error": "unrouted"})
+
+
+def _view(name, store, project, body, query, now_fn, inbox, issues) -> tuple[int, str, str]:
+    """The spec view's routes. Reads are computed on every load; writes are
+    the authored-slot store, shape-checked (view.py)."""
+    if name in ("view_overview", "view_coverage"):
+        graph, manifest = store.load_graph(project), store.load_manifest(project)
+        implemented = set().union(*manifest.modules.values()) if manifest.modules else set()
+        unassigned = sum(1 for e in graph.entries()
+                         if e.id.layer == TEST and e.id not in implemented)
+        if name == "view_coverage":
+            return 200, JSON, json.dumps(view.coverage(store, project, unassigned))
+        report = service._gate_report(graph, manifest)
+        return 200, JSON, json.dumps(view.overview(store, project, report, unassigned,
+                                                   inbox or Inbox(store.inbox_path()),
+                                                   issues or IssueLog(store.issues_path())))
+    if name == "view_request":
+        return 201, JSON, json.dumps(view.post_request(store, project, body, now_fn))
+    if name == "view_requests":
+        return 200, JSON, json.dumps(view.list_requests(store, project, query.get("status")))
+    if name == "view_submit":
+        return 201, JSON, json.dumps(view.submit_generation(store, project, body, now_fn))
+    if name == "view_generations":
+        return 200, JSON, json.dumps(view.generations(store, project))
+    if name == "view_pages":
+        return 200, JSON, json.dumps(view.pages(store, project, query.get("as_of")))
+    return 200, JSON, json.dumps(view.mark_read(store, project, body, now_fn))
 
 
 def build_handler(

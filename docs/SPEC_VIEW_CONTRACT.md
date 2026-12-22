@@ -1,9 +1,10 @@
-# Spec view: the slot contract (DRAFT v1, 2026-12-22)
+# Spec view: the slot contract (v2, 2026-12-22)
 
 mu-spec's half of the generated spec view. Built against the approved UI
 (claude-frontend-87, `projects/mu-spec-view`: `app/src/fixtures/spec.ts` shapes,
 `02-spec/spec.md` caps, PRD rulings) and the session design Andrey ratified on
-PU map e0de4bb9. Requirements: `docs/SPEC_VIEW.txt` v3.
+PU map e0de4bb9. Requirements: `docs/SPEC_VIEW.txt` v3. v2 folds in the UI
+session's component-by-component check (12-22).
 
 **The boundary.** mu-spec stores, checks, computes and serves. It never calls a
 model. Generation runs on pu: `view.slots` (Haiku) writes the guarded slots,
@@ -15,63 +16,67 @@ endpoints below.
 2. Typed JSON slots, shape-checked at submit.
 3. A rare sandboxed illustration (stored as text, never rendered as markup by mu-spec).
 
-All paths are under `/projects/{p}/view`.
+All paths are under `/projects/{p}/view`. Times are epoch seconds.
 
 ---
 
-## 1. Computed reads (tier 1)
+## 1. Computed reads
 
 ### `GET /view/overview`
-One call for the Overview: the status, the Pages counts and the slice index's computed half.
+ONE call for the whole Overview, because of the node proxy's per-call limit.
 ```json
 {
   "status": {"sound": true, "complete": false, "clean": false,
-             "findings": 559, "cosmetic": 183, "by_kind": {"split_ownership": 550, "...": 2},
+             "findings": 559, "cosmetic": 183, "by_kind": {"split_ownership": 550},
              "unserved": 0, "unassigned_tests": 7, "waiting": 2, "stale_pages": 1},
   "layers": {"I": 12, "B": 45, "A": 56, "S": 76, "T": 545},
+  "intent_entries": [{"id": "I-01", "title": "..."}],
   "slices": [{"name": "swarm-algorithms", "entries": 47,
-              "layers": {"B": 12, "A": 15, "S": 20}, "reached": "S", "tests": 131}],
-  "generation": {"n": 3, "at": 1797791236.7, "covered": ["swarm-algorithms", "run-record"]} ,
+              "layers": {"B": 12, "A": 15, "S": 20}, "reached": "S", "tests": 131,
+              "line": "... or null", "explained": {"data_flow": true, "info_flow": true, "gates": false},
+              "stale": [{"cite": "B-18", "now": "B-31", "area": "run-record"}]}],
+  "intent": {"headline": "...", "body": ["..."], "cites": ["I-01"], "stale": []},
+  "topics": [{"id": "t1", "title": "...", "line": "...", "illustration": true,
+              "touches": ["swarm-algorithms"], "stale": []}],
+  "generation": {"n": 3, "at": 1797791236.7, "covered": ["swarm-algorithms"]},
   "unread": {"generations": 2, "changes": 5},
-  "read_mark": 1
+  "read_mark": {"n": 1, "at": 1797700000.0},
+  "pending": {"regenerate": "vr-4"}
 }
 ```
-- `waiting` = pending requests + escalated issues: what waits on Andrey.
-- `reached` = the deepest layer with ≥1 entry, from B, A, S.
-- `tests` = T entries deriving from the slice's S.
-- `generation` is null before the first generation.
-- `slices` are in manifest order. Reading order is authored (§3, `slice_index`).
+- `slices`: in reading order (authored `slice_index.order`), with slices missing from it appended in manifest order.
+- `line`, `explained` and `stale` come from the latest slots. `explained` and `touches` are computed. They are null or empty before the first generation.
+- `intent`: null before the first generation. The page then lists `intent_entries` verbatim.
+- `waiting` = pending requests + escalated issues for this project.
+- `reached` = the deepest of B/A/S with ≥1 live entry, else null.
+- `tests` = live T entries deriving from the slice's S.
+- `stale_pages` = slots with ≥1 stale cite.
+- `read_mark`: `{n: 0, at: null}` until first set.
 
 ### `GET /view/coverage`
-The behaviour → test matrix.
 ```json
 {"behaviours": [{"id": "B-20", "title": "...", "slice": "swarm-algorithms", "tests": 4}],
  "untested": 2, "total": 45, "unassigned_tests": 7}
 ```
-- `tests` = T entries reachable down B → A → S → T.
-- Untested behaviours come first.
+- `tests` = live T entries reachable down B → A → S → T.
+- Untested behaviours come first; the rest are in id order.
 
 ## 2. Requests: how pu learns there is work
+- `POST /view/requests {kind: "regenerate"}`. While one is pending, a second returns the same `vr-N`.
+- `GET /view/requests?status=pending` (the pu watch).
+- Comment requests come later, after the thread UI pass.
 
-The page only RECORDS work. A pu watch reads the pending queue.
-- `POST /view/requests {kind: "regenerate"}` (the Regenerate button)
-- `POST /view/requests {kind: "comment", page, section?, text}` (a later UI pass)
-- `GET /view/requests?status=pending` (the pu watch)
+A generation cites the request it answers (`in_response_to`), and that resolves it.
 
-Each request gets an id `vr-N`. A generation cites the request it answers (`in_response_to`), and that resolves it.
-
-## 3. Authored slots (tier 2): `POST /view/generations`
-
-One submission = one generation. It carries ONLY the slots that moved. A slot not submitted keeps its last version, so "the page as of generation N" is, per slot, the latest submission at or before N.
+## 3. Authored slots: `POST /view/generations`
+One submission = one generation, carrying ONLY the slots that moved. A slot not submitted keeps its last version.
 ```json
 {"in_response_to": "vr-4", "covered": ["swarm-algorithms"],
- "slots": {"intent": {...}, "changes": [...], "slice:swarm-algorithms": {...}}}
+ "slots": {"intent": {}, "changes": [], "slice:swarm-algorithms": {}}}
 ```
-Reply: `{"n": 4, "slots": ["intent", ...], "resolved": "vr-4"}`.
+Reply: `{"n": 4, "slots": [...], "resolved": "vr-4"}`.
 
-A refusal is a 400 naming the slot and the rule. Nothing is stored; the generation is all or nothing.
-
-### The slot catalogue
+A refusal is a 400 naming the slot and the rule. The generation is all or nothing.
 
 | slot | shape | caps (chars) |
 |---|---|---|
@@ -83,53 +88,43 @@ A refusal is a 400 naming the slot and the rule. Nothing is stored; the generati
 | `topic:{id}` | `{blocks: [block], illustration?: {srcdoc, controls}}` | blocks 4000 total; controls 200; srcdoc 60000 |
 
 Sub-shapes:
-- `diagram` = `{nodes: [{id, label}], edges: [{from, to, label}], cites}`
-- `rule` = `{name, says, cites}`
-- `block` = one of:
-  - `{type: "text", body: [para], cites}`
-  - `{type: "diagram", ...diagram}`
-  - `{type: "rules", rows: [rule]}`
-  - `{type: "cases", rows: [{given, then, cites}]}`
+- `diagram` = `{nodes: [{label}], edges: [{label}], cites}`. A CHAIN: `len(edges) == len(nodes) - 1`, and edge i sits between node i and node i+1.
+- `rule` = `{name, says, cites}`. A case is a rule row: name = the case, says = the handling.
+- `block` = `{type, title, ...}`, with `title` ≤ 80. Its type is one of:
+  - `text {body: [para], cites}`
+  - `diagram {nodes, edges, cites}`
+  - `rules {rows: [rule]}`
 
-  The block catalogue is to be confirmed by the UI.
+Diagram and topic caps count the label and text characters.
 
-**Checks at submit**, definitional only, never metrics:
-1. A slot name not in the catalogue, `slice:` of a slice that doesn't exist, or a field not in the shape.
-2. A required field missing.
+The illustration renders at a FIXED 192 px height, in an iframe with `sandbox=allow-scripts` and a first-in-frame CSP of `default-src 'none'`. The craft skill must say so.
+
+**Checks at submit**, definitional only:
+1. Unknown slot, `slice:` of a nonexistent slice, a `topic:` id not in `topics` (submitted now or stored), or an unknown field.
+2. A required field missing, or a wrong type.
 3. Every text-bearing item needs ≥1 cite.
-4. A cited id that doesn't exist in the graph is refused. One that is retired is refused too: cite the live head.
+4. A cite that doesn't exist, or is retired, is refused: cite the live head.
 5. Over a cap.
-6. An entry identifier (`S-12` …) inside reading text is refused, because cites live outside the text.
-7. In `changes`, `area` must be a slice name or `"project"`.
+6. An entry identifier inside reading text.
+7. `changes[].area` must be a slice name or `"project"`.
+8. A diagram that isn't a chain.
 
 **Computed, never submitted:**
-- the change line's scope (layers + entry count + areas, from its cites);
-- which slice slots are explained;
-- the topic's slices touched (from its cites);
-- all differences between versions (`mark`, `was`): the page computes them from two stored versions.
+- the change scope;
+- `explained`;
+- a topic's `illustration` and `touches`;
+- all version differences (the page computes them from two stored versions).
 
 ## 4. Reading authored slots
-
-- `GET /view/pages?as_of=N`: every slot as of generation N (default: latest), each with:
-  - `n`, the generation that wrote it;
-  - `stale: [{cite, now, area}]`: a cite superseded after that generation, its live successor, and that successor's slice.
-- `GET /view/generations`: newest first, `[{n, at, covered, in_response_to, changes, read}]`. Here `changes` are the stored lines plus their computed scope, and `read` = `n ≤ read_mark`.
-- `POST /view/read {n}` sets the read mark, which only moves forward. It is append-only, so the history of marks is kept.
+- `GET /view/pages?as_of=N`: every slot as of generation N (default latest), each as `{n, value, stale: [{cite, now, area}]}`. A cite counts as stale if it was superseded after slot generation `n` wrote it, i.e. it is retired now. `now` = its live successor; `area` = that successor's slice, or `"project"`.
+- `GET /view/generations`: newest first, `[{n, at, covered, in_response_to, changes, read_at}]`.
+  - `changes[]` = the stored line plus `scope: {layers, entries, areas}`, computed from its cites.
+  - `read_at` = when the read mark first reached `n`, else null.
+- `POST /view/read {n}` sets the read mark. It only moves forward, and it is append-only.
 
 ## 5. Storage (behind storage.py)
-- `projects/{p}/view/generations.jsonl`: append-only, one line per generation.
-- `projects/{p}/view/requests.jsonl`
-- `projects/{p}/view/read.jsonl`
-
-These are never loaded on a normal graph read. A fork does not copy `view/`.
+- `projects/{p}/view/generations.jsonl`, `requests.jsonl` and `read.jsonl`, all append-only.
+- Never loaded on a graph read. Not copied by a fork.
 
 ## 6. First build (Andrey: the slots + ONE topic page)
-- §1, §2 (regenerate only), §3, §4, §5.
-- Comment requests wait for the thread UI pass.
-
-## Open, for claude-frontend-87
-1. **Diagrams:** the fixtures' edges have no `from`/`to` (a linear chain). Is a graph (`from`/`to` by node id) what the components draw, or chain only?
-2. **The block catalogue for topic pages:** confirm or replace §3's four types.
-3. **The change line's scope:** computed by mu-spec from cites (the PRD's no-model-numbers rule), not authored. Agree?
-4. **`illustration.srcdoc` cap:** 60k is a guess.
-5. **Reading order:** stored once in `slice_index.order`, and a slice missing from it is appended in manifest order. OK?
+§1, §2 (regenerate only), §3, §4, §5.

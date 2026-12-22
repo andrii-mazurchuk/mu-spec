@@ -105,8 +105,10 @@ IDEMPOTENCY_FILE = "idempotency.jsonl"
 JOURNAL_FILE = "ship-journal.jsonl"
 # MS-71: the last GitHub listing of this project's open issues, with checked_at.
 GITHUB_CACHE_FILE = "github-cache.json"
+# The spec view's authored pages describe the source; a fork derives anew.
+VIEW_DIR = "view"
 NOT_FORKED = (UNITS_FILE, EMISSIONS_FILE, IDEMPOTENCY_FILE, MANIFEST_FILE, PENDING_FILE,
-              JOURNAL_FILE, GITHUB_CACHE_FILE)
+              JOURNAL_FILE, GITHUB_CACHE_FILE, VIEW_DIR)
 # Exactly what a route's project segment accepts, so a fork is always reachable.
 _PROJECT_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -120,6 +122,7 @@ _PROJECT_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 _MEMO: dict = {}
 _MEMO_LOCK = threading.Lock()
 _MEMO_GATES: dict = {}
+_VIEW_LOCK = threading.Lock()
 
 
 def stamp(path: Path) -> tuple[int, int] | None:
@@ -1081,6 +1084,30 @@ class ProjectStore:
         as the gates going green. Storing it is what makes a later
         projection comparable with the one work was handed out from."""
         return self._project_dir(project) / UNITS_FILE
+
+    # -- the spec view's authored store (docs/SPEC_VIEW_CONTRACT.md §5) -------
+    # Append-only logs under <project>/view/, never loaded on a graph read and
+    # not copied by a fork (fork copies the project's own files only).
+
+    def _view_file(self, project: str, name: str) -> Path:
+        return self._project_dir(project) / VIEW_DIR / f"{name}.jsonl"
+
+    def read_view(self, project: str, name: str) -> list[dict]:
+        path = self._view_file(project, name)
+
+        def parse() -> list[dict]:
+            # Split on \n only: str.splitlines also breaks on U+2028 (11-25).
+            return [json.loads(line) for line in
+                    path.read_text(encoding="utf-8").split("\n") if line.strip()]
+        mark = stamp(path)
+        return [] if mark is None else memo(("view", str(path)), mark, parse)
+
+    def append_view(self, project: str, name: str, record: dict) -> None:
+        path = self._view_file(project, name)
+        with _VIEW_LOCK:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     def emissions_path(self, project: str) -> Path:
         """The log of emission runs: which unit became which issue, and which

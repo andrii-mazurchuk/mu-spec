@@ -125,12 +125,14 @@ so they are at `GET /stats/structure`, in the same envelope (11-10).
 There is no `/metrics` endpoint: the standard defines `/stats` with a
 `metrics` field inside it, and that is what this implements.
 
-Everything beyond the four is declared in `/tools` — forty-five of them,
+Everything beyond the four is declared in `/tools` — fifty-two of them,
 covering the inbox, amendments, `reaffirm`, the relation view (`get_context`), slice splitting, waves,
 the issue queue (with `retarget_issue` and `get_holds`) and its reconciliation, module backlinks, work units and
 their cuts, planning, the audit, the slice context, the slicing proposal
-awaiting ratification, the measurement surface, and delegated Ship
-(`get_delegation`, `auto_ship`).
+awaiting ratification, the measurement surface, delegated Ship
+(`get_delegation`, `auto_ship`), and the generated spec view's reads and
+authored-slot writes (`get_view_*`, `list_view_*`, `request_view_regenerate`,
+`submit_view_generation`; docs/SPEC_VIEW_CONTRACT.md).
 
 Several things are routes but deliberately **not** tools: ratifying a slicing
 proposal, rejecting one, cutting the project into work units, setting the
