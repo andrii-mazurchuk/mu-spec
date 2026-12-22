@@ -880,16 +880,6 @@ def _tools() -> list[dict[str, Any]]:
             "GET", "/projects/{project}/view/coverage", {"project": s}, ("project",),
         ),
         tool(
-            "request_view_regenerate",
-            "Ask for the spec view to be regenerated. Records a request "
-            "(`vr-N`); a session run elsewhere picks it up. While one is "
-            "pending, asking again returns the same request "
-            "(`replayed: true`). mu-spec writes no page itself.",
-            "POST", "/projects/{project}/view/requests",
-            {"project": s, "kind": {"type": "string", "enum": ["regenerate"]}},
-            ("project", "kind"),
-        ),
-        tool(
             "list_view_requests",
             "The spec view's request queue: each `{id, kind, status, at}`, "
             "status `pending` or `resolved` (with the generation `by` that "
@@ -1608,6 +1598,37 @@ def _actions() -> list[dict[str, Any]]:
                 "properties": {"enabled": {"type": "boolean"},
                                "note": {"type": "string"}},
                 "required": ["enabled"],
+            },
+        },
+        {
+            "name": "request_view_regenerate",
+            "description": (
+                "Ask for the spec view to be regenerated: records a request "
+                "(`vr-N`) that a session run elsewhere picks up. While one is "
+                "pending, asking again returns the same request. mu-spec "
+                "writes no page itself."
+            ),
+            "method": "POST",
+            "path": "projects/{project}/view/requests",
+            "input_schema": {
+                "type": "object",
+                "properties": {"kind": {"type": "string", "enum": ["regenerate"]}},
+                "required": ["kind"],
+            },
+        },
+        {
+            "name": "mark_view_read",
+            "description": (
+                "Mark the spec view's changes read up to generation `n`. "
+                "Moves forward only and is append-only. A person's statement "
+                "(\"I have read up to here\"), so never a tool."
+            ),
+            "method": "POST",
+            "path": "projects/{project}/view/read",
+            "input_schema": {
+                "type": "object",
+                "properties": {"n": {"type": "integer", "minimum": 1}},
+                "required": ["n"],
             },
         },
     ]

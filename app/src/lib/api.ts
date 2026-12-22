@@ -53,6 +53,9 @@ export const write = {
   setLabels: (p: string, labels: string[], pickup?: string[]) => post(`projects/${enc(p)}/labels`, pickup ? { labels, pickup } : { labels }),
   setDelegation: (p: string, enabled: boolean) => post(`projects/${enc(p)}/delegation`, { enabled }),
   ship: (p: string, body: ShipBody) => post(`projects/${enc(p)}/emit`, body),
+  // the spec view (lib/view writeView): ask for a regeneration; mark changes read up to generation n
+  viewRegenerate: (p: string) => post(`projects/${enc(p)}/view/requests`, { kind: "regenerate" }),
+  viewRead: (p: string, n: number) => post(`projects/${enc(p)}/view/read`, { n }),
 }
 
 // ---------- what the unit answers (only the fields this page reads) ----------

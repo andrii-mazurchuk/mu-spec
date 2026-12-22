@@ -1751,6 +1751,9 @@ def test_actions_declares_exactly_the_presses_a_person_makes(store, prompts):
         "set_labels",
         # M33, D2: the grant is a person's, so it is a press, never a tool.
         "set_delegation",
+        # The spec view's two presses (12-23): regenerate and mark as read.
+        "request_view_regenerate",
+        "mark_view_read",
     }
     assert all(a["method"] == "POST" for a in payload["actions"])
 
@@ -1923,9 +1926,11 @@ def test_every_route_an_agent_could_call_is_declared(store, prompts):
         "auto_ship": "auto_ship",
         # The spec view: sessions read it and write generations; the read
         # mark is a person's ("I have read up to here"), so it is withheld.
+        # Asking for a regeneration is the dashboard's press (/actions), and
+        # an operation is never both a tool and an action.
         "view_overview": "get_view_overview",
         "view_coverage": "get_view_coverage",
-        "view_request": "request_view_regenerate",
+        "view_request": None,
         "view_requests": "list_view_requests",
         "view_submit": "submit_view_generation",
         "view_generations": "list_view_generations",

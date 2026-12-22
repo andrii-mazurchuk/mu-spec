@@ -165,8 +165,17 @@ def test_stored_text_never_becomes_markup():
     built file cannot answer this: React's runtime names innerHTML itself."""
     src = source()
     for sink in ("dangerouslySetInnerHTML", "innerHTML", "outerHTML", "insertAdjacentHTML",
-                 "document.write", "eval(", "new Function", "srcdoc", "javascript:"):
+                 "document.write", "eval(", "new Function", "javascript:"):
         assert sink not in src, f"app/src uses {sink}"
+    # The one designed exception (docs/SPEC_VIEW_CONTRACT.md tier 3): a topic's
+    # illustration runs as srcdoc inside a sandboxed frame that never gets the
+    # page's origin. Only the illustration block may carry it.
+    allowed = {"spec-blocks.tsx", "view.ts", "topic.tsx"}
+    for p in SRC.rglob("*.ts*"):
+        if "srcdoc" in p.read_text(encoding="utf-8").lower() and not p.name.endswith(".test.ts"):
+            assert p.name in allowed, f"{p.name} uses srcdoc"
+    frames = re.findall(r"<iframe[^>]*>", (SRC / "components/ui/spec-blocks.tsx").read_text(encoding="utf-8"))
+    assert frames and all('sandbox="allow-scripts"' in f for f in frames), frames
     # BUILT: no inline handler interpolated from data either.
     assert not re.search(r'onclick="', page(), re.I)
 
