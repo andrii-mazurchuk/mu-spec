@@ -12,10 +12,11 @@ const overview: COverview = {
   ],
   intent: { headline: "A drone swarm", body: ["It flies."], cites: ["I-01"], stale: [] },
   topics: [{ id: "t1", title: "Drone simulation", line: "Five drones.", illustration: true, touches: ["swarm-algorithms"], stale: [] }],
-  generation: { n: 2, at: T, covered: ["swarm-algorithms", "topic:t1"] },
+  generation: { n: 2, at: T, covered: ["swarm-algorithms"], topics_covered: ["t1"], complete: true },
   unread: { generations: 1, changes: 1 },
   read_mark: { n: 1, at: T },
   pending: { regenerate: "vr-4" },
+  in_progress: { n: 3, done: 2, total: 5 },
 }
 const gens: CGeneration[] = [
   { n: 2, at: T, covered: ["swarm-algorithms"], in_response_to: "vr-3", read_at: null, changes: [{ area: "swarm-algorithms", text: "A late estimate is rejected.", cites: ["A-127"], scope: { layers: ["B"], entries: 3, areas: ["swarm-algorithms"] } }] },
@@ -61,4 +62,10 @@ test("every illustration frame starts with the no-network policy, whatever the m
 
 test("plural agrees", () => {
   expect([plural(0, "generation"), plural(1, "generation"), plural(2, "topic page")]).toEqual(["0 generations", "1 generation", "2 topic pages"])
+})
+
+test("v3: an open run reaches the page; topics_covered counts topics", () => {
+  const v = adapt("dark", overview, {}, [], null)
+  expect(v.inProgress).toEqual({ n: 3, done: 2, total: 5 })
+  expect(v.generated?.covered).toBe("1 slice, 1 topic")
 })

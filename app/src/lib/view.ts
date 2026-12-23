@@ -46,6 +46,8 @@ export type View = {
   behaviours: Behaviour[]
   behaviourTotal: number
   pendingRegenerate: string | null
+  /** a generation run that is open: its number and how many of its pages are written */
+  inProgress: { n: number; done: number; total: number } | null
   /** reads that failed while the overview answered: the pages they feed say so (partial) */
   failed: string[]
 }
@@ -65,12 +67,14 @@ export type COverview = {
   slices: { name: string; entries: number; layers: { B: number; A: number; S: number }; reached: string | null; tests: number; line: string | null; explained: { data_flow: boolean; info_flow: boolean; gates: boolean } | null; stale: CStale[] }[]
   intent: { headline: string; body: string[]; cites: string[]; stale: CStale[] } | null
   topics: { id: string; title: string; line: string; illustration: boolean; touches: string[]; stale: CStale[] }[]
-  generation: { n: number; at: number; covered: string[] } | null
+  generation: { n: number; at: number; covered: string[]; topics_covered?: string[]; complete?: boolean } | null
+  /** v3: the open run, while one is: generation n, k of m pages written */
+  in_progress?: { n: number; done: number; total: number } | null
   unread: { generations: number; changes: number }
   read_mark: { n: number; at: number | null }
   pending: { regenerate: string | null }
 }
-export type CGeneration = { n: number; at: number; covered: string[]; in_response_to: string | null; changes: { area: string; text: string; cites: string[]; scope: { layers: string[]; entries: number; areas: string[] } }[]; read_at: number | null }
+export type CGeneration = { n: number; at: number; covered: string[]; topics_covered?: string[]; complete?: boolean; run?: string; in_response_to: string | null; changes: { area: string; text: string; cites: string[]; scope: { layers: string[]; entries: number; areas: string[] } }[]; read_at: number | null }
 export type CCoverage = { behaviours: { id: string; title: string; slice: string | null; tests: number }[]; untested: number; total: number; unassigned_tests: number }
 
 // ---------- formatting ----------
@@ -94,7 +98,8 @@ export const framed = (srcdoc: string) => FRAME_CSP + srcdoc
 /** "B, S · 4 entries · experiment-definition, run-record"; one area reads "… only" when it is the change's own. */
 export const scope = (s: CGeneration["changes"][number]["scope"], area: string) =>
   `${s.layers.join(", ")} · ${s.entries} ${s.entries === 1 ? "entry" : "entries"} · ${s.areas.length === 1 && s.areas[0] === area ? `${area} only` : s.areas.join(", ")}`
-const covered = (names: string[], slices: number) => { const t = names.filter(n => n.startsWith("topic:")).length; return `${plural(names.length - t || slices, "slice")}${t ? `, ${plural(t, "topic")}` : ""}` }
+/** What a generation covered: "1 slice, 1 topic". Topics come from v3's topics_covered, else from "topic:" names. */
+const covered = (names: string[], topics?: string[]) => { const t = topics?.length ?? names.filter(n => n.startsWith("topic:")).length, s = names.filter(n => !n.startsWith("topic:")).length; return `${plural(s, "slice")}${t ? `, ${plural(t, "topic")}` : ""}` }
 
 // ---------- adapters (pure; tested in view.test.ts) ----------
 const diagram = (d?: CDiagram): Diagram | undefined => d && { nodes: d.nodes.map(n => ({ label: n.label })), edges: d.edges.map(e => ({ label: e.label })), cites: d.cites }
@@ -108,7 +113,7 @@ export const topicPage = (id: string, title: string, s: CSlot<CTopic>): TopicPag
 })
 export const generation = (g: CGeneration): Generation => ({
   n: g.n, at: at(g.at), read: g.read_at ? at(g.read_at) : undefined,
-  note: `${g.read_at ? `read ${at(g.read_at)}` : "unread"} · covered ${covered(g.covered, 0)}`,
+  note: `${g.read_at ? `read ${at(g.read_at)}` : "unread"} · covered ${covered(g.covered, g.topics_covered)}`,
   changes: g.changes.map(c => ({ slice: c.area, text: c.text, cites: c.cites, scope: scope(c.scope, c.area) })),
 })
 
@@ -129,7 +134,8 @@ export function adapt(project: string, o: COverview, pages: Record<string, CSlot
   const first = gens.length ? gens[gens.length - 1] : null
   return {
     project,
-    generated: o.generation && { n: o.generation.n, at: at(o.generation.at), covered: covered(o.generation.covered, slices.length) },
+    generated: o.generation && { n: o.generation.n, at: at(o.generation.at), covered: covered(o.generation.covered, o.generation.topics_covered) },
+    inProgress: o.in_progress ?? null,
     firstAt: first && at(first.at),
     readMark: o.read_mark.at ? day(o.read_mark.at) : null,
     status: {
