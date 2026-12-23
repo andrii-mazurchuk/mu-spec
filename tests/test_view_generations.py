@@ -73,7 +73,8 @@ def test_the_first_run_plans_slots_and_every_slice_with_entries(store, prompts):
     assert again["id"] == run["id"] and again["replayed"] is True
     _, ov = call(store, prompts, "GET", "/projects/m/view/overview")
     assert ov["pending"] == {"regenerate": run["id"]}
-    assert ov["in_progress"] == {"n": 1, "done": 0, "total": 2}
+    assert ov["in_progress"] == {"n": 1, "done": 0, "total": 2, "slots_done": False,
+                                 "pages_done": 0, "pages_total": 1}
 
 
 def test_a_full_first_run_completes_and_the_topic_item_is_added_by_mu_spec(store, prompts):

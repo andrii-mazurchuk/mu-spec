@@ -232,10 +232,20 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
                    "changes": sum(len(g["changes"]) for g in unread)},
         "read_mark": mark,
         "pending": {"regenerate": running["id"] if running else None},
-        "in_progress": None if running is None else {
-            "n": running["n"], "done": _run_json(running)["done"],
-            "total": _run_json(running)["total"]},
+        "in_progress": None if running is None else _progress(running),
     }
+
+
+def _progress(run: dict) -> dict:
+    """Run progress, with the slots item apart from the pages, so a page
+    can say "slots done · 1 of 7 pages" honestly."""
+    items = list(run["items"].values())
+    pages = [i for i in items if i["kind"] != "slots"]
+    return {"n": run["n"], "done": sum(1 for i in items if i["status"] == "done"),
+            "total": len(items),
+            "slots_done": any(i["kind"] == "slots" and i["status"] == "done" for i in items),
+            "pages_done": sum(1 for i in pages if i["status"] == "done"),
+            "pages_total": len(pages)}
 
 
 def coverage(store: ProjectStore, project: str, unassigned_tests: int) -> dict:
