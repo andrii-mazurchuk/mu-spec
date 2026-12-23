@@ -419,6 +419,10 @@ def _render(payload, repo, cut_seq, extra_labels, batch, existing=frozenset(), r
                 old = str(parse_id(match.group(0)))
             except InvalidIdentifier:  # `S-0` in an example: text (12-05)
                 return match.group(0)
+            # MS-98: mu-spec writes ids padded (S-01). An unpadded `S-1` is a
+            # literal -- T-357's deliberately bad id -- not a citation of S-01.
+            if old != match.group(0).replace(LEGACY_SEPARATOR, SEPARATOR):
+                return match.group(0)
             new = retired.get(old)
             if not new:
                 return match.group(0)
