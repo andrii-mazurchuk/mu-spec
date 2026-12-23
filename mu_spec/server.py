@@ -879,6 +879,19 @@ def _tools() -> list[dict[str, Any]]:
             "first, plus totals and unassigned tests. Computed.",
             "GET", "/projects/{project}/view/coverage", {"project": s}, ("project",),
         ),
+        # Both a button and a tool, on purpose (Andrey 12-23): a person asks
+        # from the page, an agent from MCP or Telegram. It only records a
+        # request; a second ask while one is pending returns the same one.
+        tool(
+            "request_view_regenerate",
+            "Ask for the spec view to be regenerated. Records a request "
+            "(`vr-N`); a session run elsewhere picks it up. While one is "
+            "pending, asking again returns the same request "
+            "(`replayed: true`). mu-spec writes no page itself.",
+            "POST", "/projects/{project}/view/requests",
+            {"project": s, "kind": {"type": "string", "enum": ["regenerate"]}},
+            ("project", "kind"),
+        ),
         tool(
             "list_view_requests",
             "The spec view's request queue: each `{id, kind, status, at}`, "

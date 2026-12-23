@@ -1781,8 +1781,15 @@ def test_no_action_is_also_a_tool(store, prompts):
     _, actions = call(store, prompts, "GET", "/actions")
     _, tools = call(store, prompts, "GET", "/tools")
     tool_ops = {(t["method"], t["path"].lstrip("/")) for t in tools["tools"]}
+    # The one deliberate overlap (Andrey 12-23): asking for a spec-view
+    # regeneration only records a request, so a person (the button) and an
+    # agent (MCP, Telegram) may both ask. Adding to this set is his call.
+    both = {"request_view_regenerate"}
     for action in actions["actions"]:
         op = (action["method"], action["path"].lstrip("/"))
+        if action["name"] in both:
+            assert op in tool_ops, f"{action['name']} is meant to be a tool too"
+            continue
         assert op not in tool_ops, f"{action['name']} is reachable as a tool"
 
 
@@ -1930,7 +1937,7 @@ def test_every_route_an_agent_could_call_is_declared(store, prompts):
         # an operation is never both a tool and an action.
         "view_overview": "get_view_overview",
         "view_coverage": "get_view_coverage",
-        "view_request": None,
+        "view_request": "request_view_regenerate",
         "view_requests": "list_view_requests",
         "view_submit": "submit_view_generation",
         "view_generations": "list_view_generations",
