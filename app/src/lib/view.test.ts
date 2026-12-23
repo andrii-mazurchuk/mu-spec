@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { adapt, diffSlice, framed, plural, scope, type COverview, type CGeneration } from "./view"
+import { adapt, diffSlice, framed, plural, runLine, scope, type COverview, type CGeneration } from "./view"
 
 const T = new Date(2026, 10, 24, 7, 40).getTime() / 1000
 const overview: COverview = {
@@ -12,10 +12,11 @@ const overview: COverview = {
   ],
   intent: { headline: "A drone swarm", body: ["It flies."], cites: ["I-01"], stale: [] },
   topics: [{ id: "t1", title: "Drone simulation", line: "Five drones.", illustration: true, touches: ["swarm-algorithms"], stale: [] }],
-  generation: { n: 2, at: T, covered: ["swarm-algorithms", "topic:t1"] },
+  generation: { n: 2, at: T, covered: ["swarm-algorithms"], topics_covered: ["t1"], complete: true },
   unread: { generations: 1, changes: 1 },
   read_mark: { n: 1, at: T },
   pending: { regenerate: "vr-4" },
+  in_progress: { n: 3, done: 2, total: 5 },
 }
 const gens: CGeneration[] = [
   { n: 2, at: T, covered: ["swarm-algorithms"], in_response_to: "vr-3", read_at: null, changes: [{ area: "swarm-algorithms", text: "A late estimate is rejected.", cites: ["A-127"], scope: { layers: ["B"], entries: 3, areas: ["swarm-algorithms"] } }] },
@@ -25,7 +26,7 @@ const slot = { n: 2, stale: [], value: { responsibility: { body: ["Old."], cites
 
 test("adapt: the overview, generations and slots become what the pages draw", () => {
   const v = adapt("dark", overview, { "slice:swarm-algorithms": slot }, gens, null)
-  expect(v.generated).toEqual({ n: 2, at: "24 Nov 07:40", covered: "1 slice, 1 topic" })
+  expect(v.generated).toEqual({ n: 2, at: "24 Nov 07:40", covered: "1 slice, 1 topic", open: false })
   expect(v.status.split).toBe(550)
   expect(v.status.other).toBe("unknown_member 3")
   expect(v.slices[0]).toMatchObject({ id: "swarm-algorithms", layers: [12, 15, 20], slots: { dataFlow: true, infoFlow: true, gates: false }, stale: "cites A-127, superseded since: swarm-algorithms changed" })
@@ -61,4 +62,17 @@ test("every illustration frame starts with the no-network policy, whatever the m
 
 test("plural agrees", () => {
   expect([plural(0, "generation"), plural(1, "generation"), plural(2, "topic page")]).toEqual(["0 generations", "1 generation", "2 topic pages"])
+})
+
+test("v3: an open run reaches the page; topics_covered counts topics", () => {
+  const v = adapt("dark", overview, {}, [], null)
+  expect(v.inProgress).toEqual({ n: 3, done: 2, total: 5 })
+  expect(v.generated?.covered).toBe("1 slice, 1 topic")
+})
+
+test("an open run never calls a slots item a page", () => {
+  expect(runLine({ n: 3, done: 2, total: 8, slots_done: true, pages_done: 1, pages_total: 7 })).toBe("generation 3 in progress · slots done · 1 of 7 pages")
+  expect(runLine({ n: 4, done: 0, total: 1, slots_done: false, pages_done: 0, pages_total: 0 })).toBe("generation 4 in progress · slots pending")
+  expect(runLine({ n: 5, done: 2, total: 8 })).toBe("generation 5 in progress · 2 of 8 items")
+  expect(adapt("dark", { ...overview, generation: { ...overview.generation!, complete: false } }, {}, [], null).generated?.open).toBe(true)
 })

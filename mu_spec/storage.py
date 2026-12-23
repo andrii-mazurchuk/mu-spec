@@ -122,7 +122,7 @@ _PROJECT_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 _MEMO: dict = {}
 _MEMO_LOCK = threading.Lock()
 _MEMO_GATES: dict = {}
-_VIEW_LOCK = threading.Lock()
+_VIEW_LOCK = threading.RLock()  # re-entered: append_view runs inside view_lock
 
 
 def stamp(path: Path) -> tuple[int, int] | None:
@@ -1101,6 +1101,11 @@ class ProjectStore:
                     path.read_text(encoding="utf-8").split("\n") if line.strip()]
         mark = stamp(path)
         return [] if mark is None else memo(("view", str(path)), mark, parse)
+
+    def view_lock(self):
+        """Held across a read-decide-append on the view logs, so two sessions
+        never take the same item or the same generation number."""
+        return _VIEW_LOCK
 
     def append_view(self, project: str, name: str, record: dict) -> None:
         path = self._view_file(project, name)

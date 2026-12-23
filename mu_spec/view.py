@@ -120,11 +120,38 @@ def _read_mark(store: ProjectStore, project: str) -> dict:
     return marks[-1] if marks else {"n": 0, "at": None}
 
 
-def _requests(store: ProjectStore, project: str) -> dict[str, dict]:
-    out: dict[str, dict] = {}
+CLAIM_SECONDS = 3600  # a claim older than this was a session that died
+
+
+def _runs(store: ProjectStore, project: str) -> dict[str, dict]:
+    """Every regenerate run, folded from the append-only log: the run line,
+    items added later (topics the slots session named), item claims and
+    completions. A run is open while any item is not done."""
+    runs: dict[str, dict] = {}
     for line in store.read_view(project, REQUESTS):
-        out[line["id"]] = {**out.get(line["id"], {}), **line}
-    return out
+        rid = line["id"]
+        if "items" in line:  # the run itself
+            runs[rid] = {**line, "items": {i["id"]: {**i, "status": "open"} for i in line["items"]}}
+        elif rid in runs and "add_items" in line:
+            for i in line["add_items"]:
+                runs[rid]["items"].setdefault(i["id"], {**i, "status": "open"})
+        elif rid in runs and line.get("item") in runs[rid]["items"]:
+            runs[rid]["items"][line["item"]].update(
+                {k: line[k] for k in ("status", "session", "at") if k in line})
+    for run in runs.values():
+        run["status"] = ("complete" if all(i["status"] == "done" for i in run["items"].values())
+                         else "open")
+    return runs
+
+
+def _open_run(store: ProjectStore, project: str) -> dict | None:
+    return next((r for r in _runs(store, project).values() if r["status"] == "open"), None)
+
+
+def _run_json(run: dict) -> dict:
+    items = list(run["items"].values())
+    return {**{k: v for k, v in run.items() if k != "items"}, "items": items,
+            "done": sum(1 for i in items if i["status"] == "done"), "total": len(items)}
 
 
 # -- 1. computed reads -------------------------------------------------------
@@ -176,11 +203,10 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
                        "illustration": bool(page.get("illustration")), "touches": touched,
                        "stale": _stale(graph, manifest, [t, page])})
 
-    gens = store.read_view(project, GENERATIONS)
+    gens = _generations(store, project)
     mark = _read_mark(store, project)
     unread = [g for g in gens if g["n"] > mark["n"]]
-    pending = next((r["id"] for r in _requests(store, project).values()
-                    if r["kind"] == "regenerate" and r["status"] == "pending"), None)
+    running = _open_run(store, project)
     waiting = (len(inbox.list(status=PENDING, project=project))
                + len(issues.list(project=project, status=ESCALATED)))
     findings = gate_report.get("findings", [])
@@ -200,13 +226,26 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
         "slices": slices,
         "intent": None if intent is None else {**intent, "stale": _stale(graph, manifest, intent)},
         "topics": topics,
-        "generation": None if not gens else {"n": gens[-1]["n"], "at": gens[-1]["at"],
-                                             "covered": gens[-1]["covered"]},
+        "generation": None if not gens else {k: gens[-1][k] for k in
+                                             ("n", "at", "covered", "topics_covered", "complete")},
         "unread": {"generations": len(unread),
-                   "changes": sum(len(g["slots"].get("changes") or []) for g in unread)},
+                   "changes": sum(len(g["changes"]) for g in unread)},
         "read_mark": mark,
-        "pending": {"regenerate": pending},
+        "pending": {"regenerate": running["id"] if running else None},
+        "in_progress": None if running is None else _progress(running),
     }
+
+
+def _progress(run: dict) -> dict:
+    """Run progress, with the slots item apart from the pages, so a page
+    can say "slots done · 1 of 7 pages" honestly."""
+    items = list(run["items"].values())
+    pages = [i for i in items if i["kind"] != "slots"]
+    return {"n": run["n"], "done": sum(1 for i in items if i["status"] == "done"),
+            "total": len(items),
+            "slots_done": any(i["kind"] == "slots" and i["status"] == "done" for i in items),
+            "pages_done": sum(1 for i in pages if i["status"] == "done"),
+            "pages_total": len(pages)}
 
 
 def coverage(store: ProjectStore, project: str, unassigned_tests: int) -> dict:
@@ -223,26 +262,186 @@ def coverage(store: ProjectStore, project: str, unassigned_tests: int) -> dict:
 # -- 2. requests ---------------------------------------------------------------
 
 
-def post_request(store: ProjectStore, project: str, body: dict,
-                 now_fn: Callable[[], float] = time.time) -> dict:
-    kind = body.get("kind")
-    if kind != "regenerate":
-        raise ViewError("'kind' must be 'regenerate' (comments arrive later, as their own route)")
-    store.load_manifest(project)  # 404 on an unknown project
-    known = _requests(store, project)
-    for r in known.values():
-        if r["kind"] == kind and r["status"] == "pending":
-            return {**r, "replayed": True}
-    record = {"id": f"vr-{len(known) + 1}", "kind": kind, "status": "pending", "at": now_fn()}
-    store.append_view(project, REQUESTS, record)
-    return record
+CHANGE_KINDS = ("derivation", "correction", "reaffirm")  # lifecycle kinds that move entries
 
 
-def list_requests(store: ProjectStore, project: str, status: str | None) -> dict:
-    rows = list(_requests(store, project).values())
+def _changed_since(events, project: str, since: int) -> set:
+    """Entry ids created or retired since lifecycle seq `since`."""
+    out = set()
+    for e in events.list(project=project, since=since):
+        if e.kind in CHANGE_KINDS:
+            for ref in e.refs:
+                try:
+                    out.add(parse(ref))
+                except InvalidIdentifier:
+                    continue
+    return out
+
+
+def _plan(store: ProjectStore, project: str, events) -> tuple[list[dict], int]:
+    """The work a regenerate needs, computed from the graph (contract v3).
+    `slots` always; a slice item per slice with entries that has no page,
+    has entries changed since the last run, or whose page cites a retired
+    entry; a topic item per stored topic whose cites changed or went stale.
+    Pages nothing touched get no item."""
+    graph, manifest = store.load_graph(project), store.load_manifest(project)
+    runs = _runs(store, project)
+    since = max((r["log_seq"] for r in runs.values()), default=None)
+    changed = _changed_since(events, project, since) if since is not None else None
+    slots = _latest_slots(store, project)
+    items = [{"id": "slots", "kind": "slots", "target": None}]
+    for name, entries in _live_slice_entries(graph, manifest).items():
+        if not entries:
+            continue  # nothing to explain yet; the page reads "not explained"
+        page = slots.get(f"slice:{name}")
+        moved = changed is None or any(
+            _area(graph, manifest, _live_head(graph, i)) == name for i in changed)
+        if page is None or moved or _stale(graph, manifest, page["value"]):
+            items.append({"id": f"slice:{name}", "kind": "slice", "target": name})
+    for t in (slots.get("topics") or {}).get("value") or []:
+        page = slots.get(f"topic:{t['id']}")
+        cites = {parse(c) for c in _cites([t, page["value"] if page else None])}
+        if page is None or (changed is not None and cites & changed) \
+                or _stale(graph, manifest, [t, page["value"]]):
+            items.append({"id": f"topic:{t['id']}", "kind": "topic", "target": t["id"]})
+    return items, events._last_seq()
+
+
+def regenerate(store: ProjectStore, project: str, body: dict, events,
+               now_fn: Callable[[], float] = time.time) -> dict:
+    """Plan one run and record it. While a run is open, asking again returns
+    that run (`replayed`). No I entries: nothing to explain yet."""
+    if body.get("kind", "regenerate") != "regenerate":
+        raise ViewError("'kind' must be 'regenerate'")
+    graph = store.load_graph(project)
+    if not any(e.id.layer == INTENT for e in graph.entries()):
+        raise ViewError("nothing to explain yet: the project has no intent entries")
+    with store.view_lock():
+        running = _open_run(store, project)
+        if running:
+            return {**_run_json(running), "replayed": True}
+        items, seq = _plan(store, project, events)
+        runs = _runs(store, project)
+        n = max((r["n"] for r in runs.values()), default=0) + 1
+        record = {"id": f"vr-{n}", "kind": "regenerate", "n": n, "at": now_fn(),
+                  "log_seq": seq, "items": items}
+        store.append_view(project, REQUESTS, record)
+    return _run_json(_runs(store, project)[record["id"]])
+
+
+def list_runs(store: ProjectStore, project: str, status: str | None) -> dict:
+    rows = [_run_json(r) for r in _runs(store, project).values()]
     if status:
         rows = [r for r in rows if r["status"] == status]
-    return {"project": project, "requests": rows}
+    return {"project": project, "runs": rows}
+
+
+def _claimable(item: dict, now: float) -> bool:
+    return item["status"] == "open" or (
+        item["status"] == "claimed" and now - item.get("at", 0) > CLAIM_SECONDS)
+
+
+def open_work(store: ProjectStore) -> dict:
+    """Unit-wide, for the pu watch: every open item of every open run. `key`
+    is stable per item, so a watch fires once per item."""
+    out = []
+    for project in store.list_projects():
+        for run in _runs(store, project).values():
+            if run["status"] != "open":
+                continue
+            for item in run["items"].values():
+                if item["status"] != "done":
+                    out.append({"key": f"{project}/{run['id']}/{item['id']}",
+                                "project": project, "run": run["id"], "item": item["id"],
+                                "kind": "slots" if item["kind"] == "slots" else "page",
+                                "status": item["status"]})
+    return {"items": out}
+
+
+def claim(store: ProjectStore, body: dict, events,
+          now_fn: Callable[[], float] = time.time) -> dict:
+    """A session takes the oldest open item of its kind (`slots` or `page`)
+    across projects and gets its scope back. `{item: null}` when none."""
+    kind = body.get("kind")
+    if kind not in ("slots", "page"):
+        raise ViewError("'kind' must be 'slots' or 'page'")
+    session = str(body.get("session") or "")
+    now = now_fn()
+    with store.view_lock():
+        for project in store.list_projects():
+            for run in _runs(store, project).values():
+                if run["status"] != "open":
+                    continue
+                for item in run["items"].values():
+                    if (item["kind"] == "slots") != (kind == "slots") or not _claimable(item, now):
+                        continue
+                    store.append_view(project, REQUESTS, {"id": run["id"], "item": item["id"],
+                                                          "status": "claimed",
+                                                          "session": session, "at": now})
+                    return {"project": project, "run": run["id"], "n": run["n"],
+                            "item": item["id"], "kind": item["kind"], "target": item["target"],
+                            "scope": scope(store, project, run["id"], item["id"], events)}
+    return {"item": None}
+
+
+def scope(store: ProjectStore, project: str, run_id: str, item_id: str, events) -> dict:
+    """Exactly what one item's session reads (Andrey 12-23: scope per page
+    carefully). `read` is the entry ids, by layer; `changed` the ids in that
+    scope created or retired since the previous run; `stale` the page's
+    cites retired since it was written; `page` the stored slot, if any."""
+    runs = _runs(store, project)
+    run = runs.get(run_id)
+    if run is None or item_id not in run["items"]:
+        raise ViewError(f"no work item {run_id}/{item_id}")
+    item = run["items"][item_id]
+    graph, manifest = store.load_graph(project), store.load_manifest(project)
+    previous = [r["log_seq"] for r in runs.values() if r["n"] < run["n"]]
+    changed = _changed_since(events, project, max(previous)) if previous else None
+    slots = _latest_slots(store, project)
+
+    if item["kind"] == "slots":
+        ids = [e.id for e in graph.entries() if e.id.layer in (INTENT, BEHAVIOUR)]
+        page = {k: (slots.get(k) or {}).get("value")
+                for k in ("intent", "slice_index", "topics")}
+        in_scope = None  # project-wide: the change lines need every area
+        extra = {"slices": list(manifest.slices),
+                 "first": not previous}
+    elif item["kind"] == "slice":
+        entries = _live_slice_entries(graph, manifest).get(item["target"], [])
+        roots = [e.id for e in entries]
+        ids = roots + sorted(_tests_under(graph, [i for i in roots if i.layer == SPEC]),
+                             key=sort_key)
+        page = (slots.get(item["id"]) or {}).get("value")
+        in_scope = item["target"]
+        extra = {}
+    else:
+        listed = next((t for t in (slots.get("topics") or {}).get("value") or []
+                       if t["id"] == item["target"]), None)
+        page = (slots.get(item["id"]) or {}).get("value")
+        cited = {_live_head(graph, parse(c)) for c in _cites([listed, page])}
+        around = set(cited)
+        for i in cited:  # one hop: what the cited entries stand on and need
+            around.update(graph.parents(i))
+            around.update(graph.dependencies(i))
+        ids = sorted((i for i in around if i in graph), key=sort_key)
+        in_scope = None
+        extra = {"topic": listed}
+
+    read: dict[str, list[str]] = {}
+    for i in ids:
+        read.setdefault(i.layer, []).append(str(i))
+    scope_set = set(ids)
+    moved = sorted(
+        (str(i) for i in (changed or set())
+         if in_scope is None and (item["kind"] == "slots" or _live_head(graph, i) in scope_set)
+         or in_scope is not None and _area(graph, manifest, _live_head(graph, i)) == in_scope),
+        key=lambda s: sort_key(parse(s)))
+    return {"project": project, "run": run_id, "item": item_id, "kind": item["kind"],
+            "target": item["target"], "read": read,
+            "changed": None if changed is None else [
+                {"id": c, "now": str(_live_head(graph, parse(c))),
+                 "area": _area(graph, manifest, _live_head(graph, parse(c)))} for c in moved],
+            "stale": _stale(graph, manifest, page), "page": page, **extra}
 
 
 # -- 3. authored slots -----------------------------------------------------------
@@ -428,40 +627,83 @@ def _check_slot(chk: _Check, name: str, value: Any, topic_ids: set[str], first: 
                     "topics, topic:<id>")
 
 
+SLOTS_ITEM_MAY_WRITE = ("intent", "changes", "slice_index", "topics")
+
+
 def submit_generation(store: ProjectStore, project: str, body: dict,
                       now_fn: Callable[[], float] = time.time) -> dict:
+    """One work item's slots, into its run's generation. A slots item writes
+    only the overview slots; a slice or topic item writes only its own page.
+    Naming a topic with no page adds a topic item to the run."""
     graph, manifest = store.load_graph(project), store.load_manifest(project)
-    cited = body.get("in_response_to")
-    requests = _requests(store, project)
-    if cited not in requests or requests[cited]["status"] != "pending":
-        raise ViewError(f"'in_response_to' must name a pending view request, not {cited!r}")
-    slots, covered = body.get("slots"), body.get("covered", [])
+    run_id, item_id = body.get("run"), body.get("item")
+    slots = body.get("slots")
     if not isinstance(slots, dict) or not slots:
         raise ViewError("'slots' must be a non-empty object of slot name -> value")
-    if not isinstance(covered, list) or any(c not in manifest.slices for c in covered):
-        raise ViewError("'covered' must be a list of slice names")
-    gens = store.read_view(project, GENERATIONS)
-    stored_topics = (_latest_slots(store, project).get("topics") or {}).get("value") or []
-    topic_ids = {t["id"] for t in (slots.get("topics") or stored_topics)
-                 if isinstance(t, dict) and "id" in t}
-    chk = _Check(graph, manifest)
-    for name in slots:
-        _check_slot(chk, name, slots[name], topic_ids, first=not gens)
-    n = (gens[-1]["n"] if gens else 0) + 1
-    at = now_fn()
-    store.append_view(project, GENERATIONS, {"n": n, "at": at, "covered": covered,
-                                             "in_response_to": cited, "slots": slots})
-    store.append_view(project, REQUESTS, {"id": cited, "status": "resolved", "by": n,
-                                          "resolved_at": at})
-    return {"project": project, "n": n, "slots": sorted(slots), "resolved": cited}
+    with store.view_lock():
+        runs = _runs(store, project)
+        run = runs.get(run_id)
+        if run is None or run["status"] != "open" or item_id not in run["items"]:
+            raise ViewError(f"'run'/'item' must name an item of an open run, not {run_id}/{item_id}")
+        item = run["items"][item_id]
+        if item["status"] == "done":
+            raise ViewError(f"{run_id}/{item_id} is already done")
+        allowed = SLOTS_ITEM_MAY_WRITE if item["kind"] == "slots" else (item_id,)
+        stray = sorted(set(slots) - set(allowed))
+        if stray:
+            raise ViewError(f"{item_id} may write only {list(allowed)}, not {stray}")
+        stored = _latest_slots(store, project)
+        topic_list = slots.get("topics") or (stored.get("topics") or {}).get("value") or []
+        topic_ids = {t["id"] for t in topic_list if isinstance(t, dict) and "id" in t}
+        first = not any(r["n"] < run["n"] for r in runs.values())
+        chk = _Check(graph, manifest)
+        for name in slots:
+            _check_slot(chk, name, slots[name], topic_ids, first=first)
+        at = now_fn()
+        store.append_view(project, GENERATIONS, {"n": run["n"], "at": at, "run": run_id,
+                                                 "item": item_id, "slots": slots})
+        added = []
+        if "topics" in slots:
+            for t in slots["topics"]:
+                key = f"topic:{t['id']}"
+                if key not in stored and key not in run["items"]:
+                    added.append({"id": key, "kind": "topic", "target": t["id"]})
+            if added:
+                store.append_view(project, REQUESTS, {"id": run_id, "add_items": added})
+        store.append_view(project, REQUESTS, {"id": run_id, "item": item_id,
+                                              "status": "done", "at": at})
+    after = _run_json(_runs(store, project)[run_id])
+    return {"project": project, "n": run["n"], "item": item_id, "slots": sorted(slots),
+            "added_items": [i["id"] for i in added], "run_status": after["status"],
+            "done": after["done"], "total": after["total"]}
 
 
 # -- 4. reading authored slots ------------------------------------------------------
 
 
+def _generations(store: ProjectStore, project: str) -> list[dict]:
+    """Generations oldest first, one per run that has written anything: the
+    submissions of a run grouped under its `n`."""
+    graph, manifest = store.load_graph(project), store.load_manifest(project)
+    runs = {r["n"]: r for r in _runs(store, project).values()}
+    by_n: dict[int, dict] = {}
+    for sub in store.read_view(project, GENERATIONS):
+        g = by_n.setdefault(sub["n"], {"n": sub["n"], "at": sub["at"], "run": sub.get("run"),
+                                       "changes": [], "covered": [], "topics_covered": []})
+        names = sub["slots"]
+        g["changes"] += [{**c, "scope": _change_scope(graph, manifest, c["cites"])}
+                         for c in names.get("changes") or []]
+        g["covered"] += [k[len("slice:"):] for k in names if k.startswith("slice:")]
+        g["topics_covered"] += [k[len("topic:"):] for k in names if k.startswith("topic:")]
+    for g in by_n.values():
+        run = runs.get(g["n"])
+        g["complete"] = run is None or run["status"] == "complete"
+    return [by_n[n] for n in sorted(by_n)]
+
+
 def pages(store: ProjectStore, project: str, as_of: Any = None) -> dict:
     graph, manifest = store.load_graph(project), store.load_manifest(project)
-    gens = store.read_view(project, GENERATIONS)
+    gens = _generations(store, project)
     if as_of in (None, ""):
         n = gens[-1]["n"] if gens else 0
     else:
@@ -475,7 +717,7 @@ def pages(store: ProjectStore, project: str, as_of: Any = None) -> dict:
                       for name, s in slots.items()}}
 
 
-def _scope(graph: Graph, manifest: Manifest, cites: list[str]) -> dict:
+def _change_scope(graph: Graph, manifest: Manifest, cites: list[str]) -> dict:
     idents = []
     for c in cites:
         try:
@@ -488,15 +730,11 @@ def _scope(graph: Graph, manifest: Manifest, cites: list[str]) -> dict:
 
 
 def generations(store: ProjectStore, project: str) -> dict:
-    graph, manifest = store.load_graph(project), store.load_manifest(project)
     marks = store.read_view(project, READS)
     out = []
-    for g in reversed(store.read_view(project, GENERATIONS)):
+    for g in reversed(_generations(store, project)):
         read_at = next((m["at"] for m in marks if m["n"] >= g["n"]), None)
-        out.append({"n": g["n"], "at": g["at"], "covered": g["covered"],
-                    "in_response_to": g["in_response_to"], "read_at": read_at,
-                    "changes": [{**c, "scope": _scope(graph, manifest, c["cites"])}
-                                for c in (g["slots"].get("changes") or [])]})
+        out.append({**g, "in_response_to": g["run"], "read_at": read_at})
     return {"project": project, "generations": out}
 
 

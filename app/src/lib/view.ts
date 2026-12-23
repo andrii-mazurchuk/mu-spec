@@ -29,7 +29,8 @@ export type SliceDetail = { responsibility: string[]; respCites: string[]; dataF
 /** Everything the eight pages draw, for one project, as of one load. */
 export type View = {
   project: string
-  generated: { n: number; at: string; covered: string } | null
+  /** the latest generation; `open` while its run is still filling (v3 `complete: false`) */
+  generated: { n: number; at: string; covered: string; open?: boolean } | null
   firstAt: string | null
   readMark: string | null
   status: Status
@@ -46,6 +47,8 @@ export type View = {
   behaviours: Behaviour[]
   behaviourTotal: number
   pendingRegenerate: string | null
+  /** a generation run that is open: its number and how many of its pages are written */
+  inProgress: { n: number; done: number; total: number; slots_done?: boolean; pages_done?: number; pages_total?: number } | null
   /** reads that failed while the overview answered: the pages they feed say so (partial) */
   failed: string[]
 }
@@ -65,12 +68,14 @@ export type COverview = {
   slices: { name: string; entries: number; layers: { B: number; A: number; S: number }; reached: string | null; tests: number; line: string | null; explained: { data_flow: boolean; info_flow: boolean; gates: boolean } | null; stale: CStale[] }[]
   intent: { headline: string; body: string[]; cites: string[]; stale: CStale[] } | null
   topics: { id: string; title: string; line: string; illustration: boolean; touches: string[]; stale: CStale[] }[]
-  generation: { n: number; at: number; covered: string[] } | null
+  generation: { n: number; at: number; covered: string[]; topics_covered?: string[]; complete?: boolean } | null
+  /** v3: the open run, while one is: generation n, k of m pages written */
+  in_progress?: { n: number; done: number; total: number; slots_done?: boolean; pages_done?: number; pages_total?: number } | null
   unread: { generations: number; changes: number }
   read_mark: { n: number; at: number | null }
   pending: { regenerate: string | null }
 }
-export type CGeneration = { n: number; at: number; covered: string[]; in_response_to: string | null; changes: { area: string; text: string; cites: string[]; scope: { layers: string[]; entries: number; areas: string[] } }[]; read_at: number | null }
+export type CGeneration = { n: number; at: number; covered: string[]; topics_covered?: string[]; complete?: boolean; run?: string; in_response_to: string | null; changes: { area: string; text: string; cites: string[]; scope: { layers: string[]; entries: number; areas: string[] } }[]; read_at: number | null }
 export type CCoverage = { behaviours: { id: string; title: string; slice: string | null; tests: number }[]; untested: number; total: number; unassigned_tests: number }
 
 // ---------- formatting ----------
@@ -80,6 +85,11 @@ const two = (n: number) => String(n).padStart(2, "0")
 export const at = (t: number) => { const d = new Date(t * 1000); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${two(d.getHours())}:${two(d.getMinutes())}` }
 export const day = (t: number) => { const d = new Date(t * 1000); return `${d.getDate()} ${MONTHS[d.getMonth()]}` }
 export const clock = (d = new Date()) => `${two(d.getHours())}:${two(d.getMinutes())}`
+/** An open run, as the overview says it: "generation 3 in progress · slots done · 1 of 7 pages" (Andrey: k of m pages).
+ *  Without the slots/pages split it counts items, so a slots item is never called a page. */
+export const runLine = (r: { n: number; done: number; total: number; slots_done?: boolean; pages_done?: number; pages_total?: number }) =>
+  `generation ${r.n} in progress · ${r.pages_total === undefined ? `${r.done} of ${plural(r.total, "item")}` : `slots ${r.slots_done ? "done" : "pending"}${r.pages_total ? ` · ${r.pages_done ?? 0} of ${plural(r.pages_total, "page")}` : ""}`}`
+
 /** Why a slot is stale, in one line: "cites B-18, superseded since: run-record changed" (+ how many more). */
 export const staleReason = (s: CStale[]) => s.length ? `cites ${s[0].cite}, superseded since: ${s[0].area} changed${s.length > 1 ? ` (and ${s.length - 1} more)` : ""}` : undefined
 /** "1 slice", "2 slices", "0 topic pages": a count and its noun, agreed. */
@@ -94,7 +104,8 @@ export const framed = (srcdoc: string) => FRAME_CSP + srcdoc
 /** "B, S · 4 entries · experiment-definition, run-record"; one area reads "… only" when it is the change's own. */
 export const scope = (s: CGeneration["changes"][number]["scope"], area: string) =>
   `${s.layers.join(", ")} · ${s.entries} ${s.entries === 1 ? "entry" : "entries"} · ${s.areas.length === 1 && s.areas[0] === area ? `${area} only` : s.areas.join(", ")}`
-const covered = (names: string[], slices: number) => { const t = names.filter(n => n.startsWith("topic:")).length; return `${plural(names.length - t || slices, "slice")}${t ? `, ${plural(t, "topic")}` : ""}` }
+/** What a generation covered: "1 slice, 1 topic". Topics come from v3's topics_covered, else from "topic:" names. */
+const covered = (names: string[], topics?: string[]) => { const t = topics?.length ?? names.filter(n => n.startsWith("topic:")).length, s = names.filter(n => !n.startsWith("topic:")).length; return `${plural(s, "slice")}${t ? `, ${plural(t, "topic")}` : ""}` }
 
 // ---------- adapters (pure; tested in view.test.ts) ----------
 const diagram = (d?: CDiagram): Diagram | undefined => d && { nodes: d.nodes.map(n => ({ label: n.label })), edges: d.edges.map(e => ({ label: e.label })), cites: d.cites }
@@ -108,7 +119,7 @@ export const topicPage = (id: string, title: string, s: CSlot<CTopic>): TopicPag
 })
 export const generation = (g: CGeneration): Generation => ({
   n: g.n, at: at(g.at), read: g.read_at ? at(g.read_at) : undefined,
-  note: `${g.read_at ? `read ${at(g.read_at)}` : "unread"} · covered ${covered(g.covered, 0)}`,
+  note: `${g.read_at ? `read ${at(g.read_at)}` : "unread"} · covered ${covered(g.covered, g.topics_covered)}`,
   changes: g.changes.map(c => ({ slice: c.area, text: c.text, cites: c.cites, scope: scope(c.scope, c.area) })),
 })
 
@@ -129,7 +140,8 @@ export function adapt(project: string, o: COverview, pages: Record<string, CSlot
   const first = gens.length ? gens[gens.length - 1] : null
   return {
     project,
-    generated: o.generation && { n: o.generation.n, at: at(o.generation.at), covered: covered(o.generation.covered, slices.length) },
+    generated: o.generation && { n: o.generation.n, at: at(o.generation.at), covered: covered(o.generation.covered, o.generation.topics_covered), open: o.generation.complete === false },
+    inProgress: o.in_progress ?? null,
     firstAt: first && at(first.at),
     readMark: o.read_mark.at ? day(o.read_mark.at) : null,
     status: {

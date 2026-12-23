@@ -35,7 +35,7 @@ async function load(project: string) {
   set({ project, checked: clock(), ...(current.project !== project && { view: null, status: "loading" as const }) })
   try {
     const view = await loadView(project)
-    if (current.project === project) set({ view, status: "ok", lastGood: clock(), error: undefined })
+    if (current.project === project) { set({ view, status: "ok", lastGood: clock(), error: undefined }); watchRun() }
   } catch (e) {
     if (current.project !== project) return
     const err = e as ReadError
@@ -47,13 +47,27 @@ async function load(project: string) {
 // true here. Only while a spec page is mounted, at most one load in flight, and only on an answer or a failure the
 // shell has not already passed on.
 let mounted = 0, inFlight = false, seen = ""
+const follow = (project: string) => { inFlight = true; void load(project).finally(() => { inFlight = false }) }
 onStore(() => {
   const s = getStore(), mark = `${s.updated}|${s.error}`
   if (!mounted || provider || inFlight || mark === seen || !s.project || s.project !== current.project) return
   seen = mark
-  inFlight = true
-  void load(s.project).finally(() => { inFlight = false })
+  follow(s.project)
 })
+
+// While a generation run is open (overview.in_progress), the view is re-read every 5 s instead of waiting for the
+// shell's 10 s, so "k of m pages" moves as sessions submit; back to the shell's rhythm once the run closes.
+export const RUN_POLL = 5_000
+let runTimer: ReturnType<typeof setTimeout> | undefined
+function watchRun() {
+  clearTimeout(runTimer)
+  if (!current.view?.inProgress) return
+  runTimer = setTimeout(() => {
+    if (!mounted || provider || !current.project) return // a spec page mounting starts it again
+    if (!inFlight && document.visibilityState === "visible") follow(current.project)
+    else watchRun()
+  }, RUN_POLL)
+}
 
 /** The data and the load state for one page. `page` names the page (review fixtures differ per page). The project is
  *  mu-spec's own current one (lib/api: the shell's project picker), so the spec view follows a project switch. */
@@ -61,7 +75,7 @@ export function useView(page: string): Loaded {
   const snap = useSyncExternalStore(f => { subs.add(f); return () => subs.delete(f) }, () => current)
   const shell = useStore(), project = shell.project
   useEffect(() => { if (!provider && project && project !== current.project) void load(project) }, [project])
-  useEffect(() => { mounted++; return () => { mounted-- } }, [])
+  useEffect(() => { mounted++; watchRun(); return () => { mounted-- } }, [])
   useEffect(() => { requestAnimationFrame(() => document.documentElement.setAttribute("data-ready", "")) }, [])
   if (provider) return provider(page)
   if (!project && !current.project) {
