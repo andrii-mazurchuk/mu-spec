@@ -19,7 +19,7 @@ export default function Slices() {
   const atArch = at("architecture")
   return (
     <PageFrame title="All slices" meta={`${v.slices.length} slices · ${total} entries · computed on load`} crumbs={[OVERVIEW, { label: "All slices" }]}
-      generation={<GenerationLine at={l.view ? v.generated?.at ?? null : undefined} covered={v.generated?.covered} />}
+      generation={<GenerationLine at={l.view ? v.generated?.at ?? null : undefined} covered={v.generated?.covered} open={v.generated?.open} />}
       note={l.status === "error" ? <StateBlock state="error" message={`Slices could not be read: ${l.error ?? "mu-spec refused"} at ${l.checked}.`} lastGood={l.lastGood} onRetry={l.reload} /> : loadNote(l, "This page")}>
       {!loading && !v.slices.length ? <Panel title="No slices yet" block="distribution"><p className="m-0">mu-spec reports no slices for this project: distribution and layers read no slices yet.</p></Panel> : <>
         <Panel title="Distribution" sub={big && total ? `largest ${big.entries} (${big.name}, ${Math.round(big.entries / total * 100)} %) · smallest ${small.entries} (${small.name}) · median ${sorted[Math.floor(sorted.length / 2)]}` : undefined} block="distribution">

@@ -76,3 +76,7 @@ test("an open run never calls a slots item a page", () => {
   expect(runLine({ n: 5, done: 2, total: 8 })).toBe("generation 5 in progress · 2 of 8 items")
   expect(adapt("dark", { ...overview, generation: { ...overview.generation!, complete: false } }, {}, [], null).generated?.open).toBe(true)
 })
+
+test("a run that wrote no pages says it covered the overview only", () => {
+  expect(adapt("dark", { ...overview, generation: { ...overview.generation!, covered: [], topics_covered: [] } }, {}, [], null).generated?.covered).toBe("the overview only")
+})
