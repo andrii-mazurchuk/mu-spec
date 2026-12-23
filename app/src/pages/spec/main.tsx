@@ -3,7 +3,7 @@ import { useState } from "react"
 import { Panel, GenerationLine, PageHub, TopicList, StatusStrip, IntentPresentation, IntentList, ChangeList, SliceIndex } from "@/components/ui/spec"
 import { StateBlock } from "@/components/ui/state-block"
 import { useView, type Loaded } from "@/lib/view-store"
-import { plural, writeView, type Slice, type View } from "@/lib/view"
+import { plural, runLine, writeView, type Slice, type View } from "@/lib/view"
 
 export const HREF = {
   main: "#/overview", changes: "#/changes", slices: "#/slices", topics: "#/topics", view: (v: string) => `#/${v}`, slice: (name: string) => `#/slice?slice=${encodeURIComponent(name)}`, topic: (id: string) => `#/topic?page=${encodeURIComponent(id)}`, matrix: "#/matrix",
@@ -55,7 +55,7 @@ export default function Main() {
         : <ChangeList generations={gens} slices={v.slices} sliceHref={HREF.sliceByName} citeHref={HREF.cite} compareHref={HREF.compareByName} allHref={HREF.changes}
             firstGeneration={first} readAt={read ? "just now" : v.readMark ?? undefined} onMarkRead={markRead} compact limit={Infinity} listClassName="min-h-0 flex-1 overflow-y-auto" />}
       {said && <p role="alert" className="m-0 text-sm">{said}</p>}
-    </div>} generation={<GenerationLine at={l.view ? v.generated?.at ?? null : undefined} covered={v.generated?.covered} regenerate={{ pending: !!v.pendingRegenerate, onRegenerate: regenerate, off: waiting ? (none ? "nothing read yet" : "reading…") : v.inProgress ? `generation ${v.inProgress.n} in progress · ${v.inProgress.done} of ${plural(v.inProgress.total, "page")}` : undefined }} />}
+    </div>} generation={<GenerationLine at={l.view ? v.generated?.at ?? null : undefined} covered={v.generated?.covered} open={v.generated?.open} regenerate={{ pending: !!v.pendingRegenerate, onRegenerate: regenerate, off: waiting ? (none ? "nothing read yet" : "reading…") : v.inProgress ? runLine(v.inProgress) : undefined }} />}
       note={loadNote(l, "This page")}>
       <Panel title="Status of the corpus" block="status">
         {l.status === "error" ? <StateBlock state="error" message={`The overview could not be read: ${l.error ?? "mu-spec refused"} at ${l.checked}.`} lastGood={l.lastGood} onRetry={l.reload} />

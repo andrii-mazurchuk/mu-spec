@@ -20,11 +20,11 @@ function StaleMark({ reason }: { reason?: string }) {
 /** When the authored parts were generated, what that covered, and regenerate (not connected until generation is decided). */
 /** When the authored parts were generated, and on the overview the way to regenerate (J08). Regenerate only records a
  *  request in mu-spec's queue; a session on pu picks it up. Without `onRegenerate` it is not connected (disabled). */
-function GenerationLine({ at, covered, uncovered, regenerate }: { at?: string | null; covered?: string; uncovered?: number; regenerate?: { pending?: boolean; onRegenerate?: () => void; off?: string } }) {
+function GenerationLine({ at, covered, uncovered, open, regenerate }: { at?: string | null; covered?: string; uncovered?: number; open?: boolean; regenerate?: { pending?: boolean; onRegenerate?: () => void; off?: string } }) {
   const why = regenerate?.off ? regenerate.off : !regenerate?.onRegenerate ? "not connected yet" : regenerate.pending ? "requested · waiting for a session" : ""
   return (
     <span className="text-sm">
-      {at === undefined ? null : at ? <>Generated {at}{uncovered ? ` · not covered by generation ${uncovered}` : covered && ` · covered ${covered}`}</> : "Never generated"}
+      {at === undefined ? null : at ? <>{open ? "Generating since" : "Generated"} {at}{uncovered ? ` · not covered by generation ${uncovered}` : covered && ` · covered ${open ? "so far " : ""}${covered}`}</> : "Never generated"}
       {regenerate && <><Button data-block="regenerate" variant="outline" size="sm" disabled={!!why} onClick={regenerate.onRegenerate} aria-describedby={why ? "regenerate-why" : undefined}
         title={why ? `Regenerate: ${why}` : "Ask for a new generation"} className="ml-3 border-primary font-semibold">Regenerate</Button>
         {why && <span id="regenerate-why" className="ml-1 text-xs text-muted-foreground">{why}</span>}</>}
