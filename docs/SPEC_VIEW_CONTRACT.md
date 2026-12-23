@@ -1,4 +1,4 @@
-# Spec view: the slot contract (v2, 2026-12-22)
+# Spec view: the slot contract (v3, 2026-12-23)
 
 mu-spec's half of the generated spec view. Built against the approved UI
 (claude-frontend-87, `projects/mu-spec-view`: `app/src/fixtures/spec.ts` shapes,
@@ -51,6 +51,7 @@ ONE call for the whole Overview, because of the node proxy's per-call limit.
 - `reached` = the deepest of B/A/S with ≥1 live entry, else null.
 - `tests` = live T entries deriving from the slice's S.
 - `stale_pages` = slots with ≥1 stale cite.
+- v3: `generation` also carries `topics_covered` and `complete`. `in_progress` is `{n, done, total}` while a run is open, else null. `pending.regenerate` is the open run id.
 - `read_mark`: `{n: 0, at: null}` until first set.
 
 ### `GET /view/coverage`
@@ -61,22 +62,33 @@ ONE call for the whole Overview, because of the node proxy's per-call limit.
 - `tests` = live T entries reachable down B → A → S → T.
 - Untested behaviours come first; the rest are in id order.
 
-## 2. Requests: how pu learns there is work
-- `POST /view/requests {kind: "regenerate"}`. While one is pending, a second returns the same `vr-N`.
-- `GET /view/requests?status=pending` (the pu watch).
-- Comment requests come later, after the thread UI pass.
+## 2. Runs: Regenerate is one planned run (v3, Andrey 12-23)
+- `POST /view/requests {kind: "regenerate"}` sweeps the corpus against the last run's change-log position and records run `vr-N` = generation N with its work items:
+  - `slots`, always: intent, changes, slice_index, topics. Session `view.slots`, Haiku.
+  - `slice:<name>`, per slice with entries that has no page, has entries changed since the last run, or whose page cites a retired entry. Session `view.pages`.
+  - `topic:<id>`, per stored topic whose cites changed or went stale. Session `view.pages`.
+  - Pages nothing touched get no item.
+- **The three cases:**
+  1. Incremental: items only where changes or stale cites land.
+  2. First run: slots + every slice with entries; topic items follow from the slots submission.
+  3. Unfinished corpus: built from what exists. A slice with no entries gets no item. No I entries is a 400: "nothing to explain yet".
+- While a run is open, Regenerate returns it (`replayed: true`). Reply: `{id, n, at, log_seq, status, items: [{id, kind, target, status}], done, total}`.
+- `GET /view/requests[?status=open|complete]`: the runs.
+- `GET /view/work` (unit-wide, for the pu watch): open items `{key: project/run/item, project, run, item, kind: slots|page, status}`.
+- `POST /view/work/claim {kind: slots|page, session}` (unit-wide): takes the oldest claimable item of that kind and returns it with its scope; `{item: null}` when none. A claim older than an hour is taken over.
+- `GET /projects/{p}/view/scope?run=&item=`: exactly what the item's session reads:
+  - `read`: ids by layer. For slots, the I and B layers. For a slice, its entries plus the T under its S. For a topic, its cites one hop out (parents, dependencies).
+  - `changed`: ids in scope created or retired since the previous run, each with `now` and `area`; null on the first run.
+  - `stale`, and `page` (the stored slot). For slots, also `slices` and `first`.
 
-A generation cites the request it answers (`in_response_to`), and that resolves it.
+## 3. Authored slots: `POST /view/generations {run, item, slots}`
+- A `slots` item may write only intent, changes, slice_index and topics. A slice or topic item may write only its own `slice:<name>` / `topic:<id>` slot.
+- Naming a topic with no page adds a `topic:<id>` item to the run.
+- The item closes, and the run completes when every item is done.
+- A generation = a run. Its submissions are grouped under `n`.
+- Reply: `{n, item, slots, added_items, run_status, done, total}`.
 
-## 3. Authored slots: `POST /view/generations`
-One submission = one generation, carrying ONLY the slots that moved. A slot not submitted keeps its last version.
-```json
-{"in_response_to": "vr-4", "covered": ["swarm-algorithms"],
- "slots": {"intent": {}, "changes": [], "slice:swarm-algorithms": {}}}
-```
-Reply: `{"n": 4, "slots": [...], "resolved": "vr-4"}`.
-
-A refusal is a 400 naming the slot and the rule. The generation is all or nothing.
+### The slot catalogue
 
 | slot | shape | caps (chars) |
 |---|---|---|

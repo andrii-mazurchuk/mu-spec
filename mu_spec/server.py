@@ -884,30 +884,62 @@ def _tools() -> list[dict[str, Any]]:
         # request; a second ask while one is pending returns the same one.
         tool(
             "request_view_regenerate",
-            "Ask for the spec view to be regenerated. Records a request "
-            "(`vr-N`); a session run elsewhere picks it up. While one is "
-            "pending, asking again returns the same request "
-            "(`replayed: true`). mu-spec writes no page itself.",
+            "Regenerate the spec view: mu-spec sweeps the corpus against the "
+            "last run and records run `vr-N` (= generation N) with its work "
+            "items -- `slots` always, a `slice:<name>` per slice that is new, "
+            "changed since, or stale, a `topic:<id>` per topic whose cites "
+            "moved. Sessions run elsewhere claim the items. While a run is "
+            "open, asking again returns it (`replayed: true`). Refused when "
+            "the project has no intent entries. mu-spec writes no page itself.",
             "POST", "/projects/{project}/view/requests",
             {"project": s, "kind": {"type": "string", "enum": ["regenerate"]}},
             ("project", "kind"),
         ),
         tool(
             "list_view_requests",
-            "The spec view's request queue: each `{id, kind, status, at}`, "
-            "status `pending` or `resolved` (with the generation `by` that "
-            "answered it). `status=pending` is the work waiting for a view "
-            "session.",
+            "The spec view's regenerate runs: each `{id, n, at, status: open|"
+            "complete, items: [{id, kind, target, status: open|claimed|done}], "
+            "done, total}`.",
             "GET", "/projects/{project}/view/requests",
-            {"project": s, "status": {"type": "string", "enum": ["pending", "resolved"]}},
+            {"project": s, "status": {"type": "string", "enum": ["open", "complete"]}},
             ("project",),
         ),
         tool(
+            "claim_view_work",
+            "A view session's first call: take the oldest open work item of "
+            "your kind -- `slots` (view.slots: intent, changes, slice index, "
+            "topic list) or `page` (view.pages: one slice or topic page) -- "
+            "across all projects. Returns `{project, run, n, item, kind, "
+            "target, scope}`, or `{item: null}` when nothing waits. The scope "
+            "is everything you read: see get_view_scope. A claim older than "
+            "an hour is taken over.",
+            "POST", "/view/work/claim",
+            {"kind": {"type": "string", "enum": ["slots", "page"]}, "session": s},
+            ("kind",),
+        ),
+        tool(
+            "get_view_scope",
+            "Exactly what one work item's session reads, and nothing more: "
+            "`read` (entry ids by layer -- for a slice its entries and their "
+            "tests, for a topic its cites one hop out, for slots the I and B "
+            "layers), `changed` (ids in that scope created or retired since "
+            "the previous run, each with its live successor `now` and `area`; "
+            "null on the first run), `stale` (the page's cites retired since "
+            "it was written), `page` (the stored slot, to update rather than "
+            "rewrite). Read the ids with get_context (ids=..., detail as "
+            "needed).",
+            "GET", "/projects/{project}/view/scope",
+            {"project": s, "run": s, "item": s}, ("project", "run", "item"),
+        ),
+        tool(
             "submit_view_generation",
-            "Write one generation of the spec view: ONLY the slots that "
-            "moved; a slot not sent keeps its last version. Cite the pending "
-            "request it answers in `in_response_to` (it resolves it); "
-            "`covered` lists the slices it covered. Slots: `intent` "
+            "Submit your claimed work item into its run (`run`, `item`): a "
+            "`slots` item writes only intent, changes, slice_index and topics; "
+            "a `slice:<name>` or `topic:<id>` item writes only that slot. A "
+            "slot not sent keeps its last version. Naming a topic in `topics` "
+            "that has no page adds a topic item to the run for a page "
+            "session. The item closes; the run completes when all are done. "
+            "Slots: `intent` "
             "{headline, body:[para], cites}; `changes` [{area: slice|"
             "'project', text, cites}] (never on the first generation); "
             "`slice_index` {order:[slice], lines:{slice:{text, cites}}}; "
@@ -927,10 +959,8 @@ def _tools() -> list[dict[str, Any]]:
             "One refusal (a 400 naming slot and rule) refuses the whole "
             "generation; nothing is stored.",
             "POST", "/projects/{project}/view/generations",
-            {"project": s, "in_response_to": s,
-             "covered": {"type": "array", "items": {"type": "string"}},
-             "slots": {"type": "object"}},
-            ("project", "in_response_to", "slots"),
+            {"project": s, "run": s, "item": s, "slots": {"type": "object"}},
+            ("project", "run", "item", "slots"),
         ),
         tool(
             "list_view_generations",
@@ -1779,6 +1809,10 @@ _ROUTES: list[tuple[str, "re.Pattern[str]", str]] = [
     ("GET", re.compile(rf"^/projects/{_P}/view/generations$"), "view_generations"),
     ("GET", re.compile(rf"^/projects/{_P}/view/pages$"), "view_pages"),
     ("POST", re.compile(rf"^/projects/{_P}/view/read$"), "view_read"),
+    ("GET", re.compile(rf"^/projects/{_P}/view/scope$"), "view_scope"),
+    # Unit-wide: the pu watch reads open items, and a session claims the next.
+    ("GET", re.compile(r"^/view/work$"), "view_work"),
+    ("POST", re.compile(r"^/view/work/claim$"), "view_claim"),
     ("GET", re.compile(rf"^/projects/{_P}/plan$"), "plan"),
     ("POST", re.compile(rf"^/projects/{_P}/audit$"), "audit"),
     ("GET", re.compile(rf"^/projects/{_P}/review$"), "review"),
@@ -2388,7 +2422,7 @@ def _handle(
             return 200, JSON, json.dumps(service.list_modules(store, project))
 
         if name and name.startswith("view_"):
-            return _view(name, store, project, body, query, now_fn, inbox, issues)
+            return _view(name, store, project, body, query, now_fn, inbox, issues, events)
 
         if name == "plan":
             result = service.get_plan(store, project, query.get("since"))
@@ -2454,7 +2488,8 @@ def _handle(
     return 500, JSON, json.dumps({"error": "unrouted"})
 
 
-def _view(name, store, project, body, query, now_fn, inbox, issues) -> tuple[int, str, str]:
+def _view(name, store, project, body, query, now_fn, inbox, issues,
+          events) -> tuple[int, str, str]:
     """The spec view's routes. Reads are computed on every load; writes are
     the authored-slot store, shape-checked (view.py)."""
     if name in ("view_overview", "view_coverage"):
@@ -2469,9 +2504,16 @@ def _view(name, store, project, body, query, now_fn, inbox, issues) -> tuple[int
                                                    inbox or Inbox(store.inbox_path()),
                                                    issues or IssueLog(store.issues_path())))
     if name == "view_request":
-        return 201, JSON, json.dumps(view.post_request(store, project, body, now_fn))
+        return 201, JSON, json.dumps(view.regenerate(store, project, body, events, now_fn))
     if name == "view_requests":
-        return 200, JSON, json.dumps(view.list_requests(store, project, query.get("status")))
+        return 200, JSON, json.dumps(view.list_runs(store, project, query.get("status")))
+    if name == "view_work":
+        return 200, JSON, json.dumps(view.open_work(store))
+    if name == "view_claim":
+        return 200, JSON, json.dumps(view.claim(store, body, events, now_fn))
+    if name == "view_scope":
+        return 200, JSON, json.dumps(view.scope(store, project, query.get("run", ""),
+                                                query.get("item", ""), events))
     if name == "view_submit":
         return 201, JSON, json.dumps(view.submit_generation(store, project, body, now_fn))
     if name == "view_generations":

@@ -1943,6 +1943,11 @@ def test_every_route_an_agent_could_call_is_declared(store, prompts):
         "view_generations": "list_view_generations",
         "view_pages": "get_view_pages",
         "view_read": None,
+        "view_scope": "get_view_scope",
+        "view_claim": "claim_view_work",
+        # Unit-wide open items: the pu watch reads it over HTTP; a session
+        # claims instead of listing.
+        "view_work": None,
         "record_audit": "record_audit",
         # The unit-wide log exists for whoever traces a bad write afterwards,
         # a person reading the change log. No agent needs it to do work, and
