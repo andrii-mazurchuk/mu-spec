@@ -1751,6 +1751,9 @@ def test_actions_declares_exactly_the_presses_a_person_makes(store, prompts):
         "set_labels",
         # M33, D2: the grant is a person's, so it is a press, never a tool.
         "set_delegation",
+        # The spec view's two presses (12-23): regenerate and mark as read.
+        "request_view_regenerate",
+        "mark_view_read",
     }
     assert all(a["method"] == "POST" for a in payload["actions"])
 
@@ -1778,8 +1781,15 @@ def test_no_action_is_also_a_tool(store, prompts):
     _, actions = call(store, prompts, "GET", "/actions")
     _, tools = call(store, prompts, "GET", "/tools")
     tool_ops = {(t["method"], t["path"].lstrip("/")) for t in tools["tools"]}
+    # The one deliberate overlap (Andrey 12-23): asking for a spec-view
+    # regeneration only records a request, so a person (the button) and an
+    # agent (MCP, Telegram) may both ask. Adding to this set is his call.
+    both = {"request_view_regenerate"}
     for action in actions["actions"]:
         op = (action["method"], action["path"].lstrip("/"))
+        if action["name"] in both:
+            assert op in tool_ops, f"{action['name']} is meant to be a tool too"
+            continue
         assert op not in tool_ops, f"{action['name']} is reachable as a tool"
 
 
@@ -1921,6 +1931,18 @@ def test_every_route_an_agent_could_call_is_declared(store, prompts):
         "set_delegation": None,
         "get_delegation": "get_delegation",
         "auto_ship": "auto_ship",
+        # The spec view: sessions read it and write generations; the read
+        # mark is a person's ("I have read up to here"), so it is withheld.
+        # Asking for a regeneration is the dashboard's press (/actions), and
+        # an operation is never both a tool and an action.
+        "view_overview": "get_view_overview",
+        "view_coverage": "get_view_coverage",
+        "view_request": "request_view_regenerate",
+        "view_requests": "list_view_requests",
+        "view_submit": "submit_view_generation",
+        "view_generations": "list_view_generations",
+        "view_pages": "get_view_pages",
+        "view_read": None,
         "record_audit": "record_audit",
         # The unit-wide log exists for whoever traces a bad write afterwards,
         # a person reading the change log. No agent needs it to do work, and

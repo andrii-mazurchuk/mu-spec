@@ -23,7 +23,7 @@ import * as M from "@/lib/model"
 // wireframes. A view's state (empty, loading, error, stale, partial, offline) comes from the real reads, in the block
 // it affects. Every string the unit stored (titles, bodies, claims, reasons) is rendered as React text, never markup.
 
-export const VIEWS: [string, string][] = [["spine", "Spine"], ["order", "Order"], ["read", "Read"], ["waves", "Waves"], ["modules", "Modules"], ["queues", "Queues"], ["ship", "Ship"]]
+export const VIEWS: [string, string][] = [["overview", "Overview"], ["spine", "Spine"], ["order", "Order"], ["read", "Read"], ["waves", "Waves"], ["modules", "Modules"], ["queues", "Queues"], ["ship", "Ship"]]
 
 /** One hash query value, re-read on every hash change. */
 function useQuery(key: string): string | null {
@@ -52,8 +52,8 @@ function search(q: string) {
 }
 
 // ---------- frame ----------
-function Frame({ view, state, idea, phone = false, rail, status, emptyStatus, helper, children }: {
-  view: string; state: ScreenState; idea: string; phone?: boolean; rail?: ReactNode; status?: StatusItem[]; emptyStatus?: StatusItem[]; helper?: ReactNode; children: ReactNode
+export function Frame({ view, state, idea, title, phone = false, rail, status, emptyStatus, helper, children }: {
+  view: string; state: ScreenState; idea: ReactNode; title?: string; phone?: boolean; rail?: ReactNode; status?: StatusItem[]; emptyStatus?: StatusItem[]; helper?: ReactNode; children: ReactNode
 }) {
   const { s, d, p } = useData()
   const name = VIEWS.find(([v]) => v === view)![1]
@@ -70,7 +70,7 @@ function Frame({ view, state, idea, phone = false, rail, status, emptyStatus, he
         <div data-block="search" className="min-w-0 flex-1 max-sm:order-first max-sm:basis-full"><SearchBox onSearch={search} disabledReason={s.data ? undefined : "nothing loaded yet"} /></div>
         <div data-block="freshness"><Freshness updated={clock(s.updated)} variant={state === "stale" ? "stale" : state === "offline" ? "offline" : "default"} onRefresh={reload} /></div>
       </div>
-      <h1 className="m-0 text-xl font-semibold text-foreground">{name}{p ? ` · ${p}` : ""}</h1>
+      <h1 className="m-0 text-xl font-semibold text-foreground">{title ?? `${name}${p ? ` · ${p}` : ""}`}</h1>
       <p data-block="idea" className="m-0 text-sm text-muted-foreground">{idea}</p>
       {phone && <div data-block="phone-note" className="sm:hidden"><PhoneNote /></div>}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start">

@@ -1,0 +1,64 @@
+import { expect, test } from "bun:test"
+import { adapt, diffSlice, framed, plural, scope, type COverview, type CGeneration } from "./view"
+
+const T = new Date(2026, 10, 24, 7, 40).getTime() / 1000
+const overview: COverview = {
+  status: { sound: true, complete: false, clean: false, findings: 559, cosmetic: 183, by_kind: { split_ownership: 550, unknown_member: 3 }, unserved: 0, unassigned_tests: 7, waiting: 2, stale_pages: 1 },
+  layers: { I: 12, B: 45, A: 56, S: 76, T: 545 },
+  intent_entries: [{ id: "I-01", title: "Answer the topic empirically" }],
+  slices: [
+    { name: "swarm-algorithms", entries: 47, layers: { B: 12, A: 15, S: 20 }, reached: "S", tests: 131, line: "The three controllers.", explained: { data_flow: true, info_flow: true, gates: false }, stale: [{ cite: "A-127", now: "A-201", area: "swarm-algorithms" }] },
+    { name: "run-record", entries: 31, layers: { B: 6, A: 9, S: 16 }, reached: "S", tests: 40, line: null, explained: null, stale: [] },
+  ],
+  intent: { headline: "A drone swarm", body: ["It flies."], cites: ["I-01"], stale: [] },
+  topics: [{ id: "t1", title: "Drone simulation", line: "Five drones.", illustration: true, touches: ["swarm-algorithms"], stale: [] }],
+  generation: { n: 2, at: T, covered: ["swarm-algorithms", "topic:t1"] },
+  unread: { generations: 1, changes: 1 },
+  read_mark: { n: 1, at: T },
+  pending: { regenerate: "vr-4" },
+}
+const gens: CGeneration[] = [
+  { n: 2, at: T, covered: ["swarm-algorithms"], in_response_to: "vr-3", read_at: null, changes: [{ area: "swarm-algorithms", text: "A late estimate is rejected.", cites: ["A-127"], scope: { layers: ["B"], entries: 3, areas: ["swarm-algorithms"] } }] },
+  { n: 1, at: T - 3600, covered: ["swarm-algorithms"], in_response_to: null, read_at: T, changes: [] },
+]
+const slot = { n: 2, stale: [], value: { responsibility: { body: ["Old."], cites: ["B-06"] }, info_flow: { nodes: [{ label: "a" }, { label: "b" }], edges: [{ label: "x" }], cites: ["B-19"] }, rules: [{ name: "Admission", says: "drop", cites: ["B-20"] }] } }
+
+test("adapt: the overview, generations and slots become what the pages draw", () => {
+  const v = adapt("dark", overview, { "slice:swarm-algorithms": slot }, gens, null)
+  expect(v.generated).toEqual({ n: 2, at: "24 Nov 07:40", covered: "1 slice, 1 topic" })
+  expect(v.status.split).toBe(550)
+  expect(v.status.other).toBe("unknown_member 3")
+  expect(v.slices[0]).toMatchObject({ id: "swarm-algorithms", layers: [12, 15, 20], slots: { dataFlow: true, infoFlow: true, gates: false }, stale: "cites A-127, superseded since: swarm-algorithms changed" })
+  expect(v.slices[1].summary).toBe("")
+  expect(v.unread.map(g => g.n)).toEqual([2])
+  expect(v.generations[0].changes[0].scope).toBe("B · 3 entries · swarm-algorithms only")
+  expect(v.firstAt).toBe(v.generations[1].at)
+  expect(v.sliceDetail["swarm-algorithms"].infoFlow?.nodes.length).toBe(2)
+  expect(v.pendingRegenerate).toBe("vr-4")
+  expect(v.layerTotals[4]).toEqual(["T", 545])
+})
+
+test("scope names every area unless the change stays in its own", () => {
+  expect(scope({ layers: ["B", "S"], entries: 1, areas: ["a", "b"] }, "a")).toBe("B, S · 1 entry · a, b")
+})
+
+test("diffSlice marks changed, added and removed parts; unchanged sections are not changed", () => {
+  const was = { responsibility: ["Old."], respCites: [], infoFlow: { nodes: [{ label: "a" }, { label: "b" }], edges: [{ label: "x" }], cites: [] }, rules: [{ name: "Admission", says: "drop", cites: [] }, { name: "Gone", says: "g", cites: [] }] }
+  const now = { responsibility: ["New.", "Added."], respCites: [], infoFlow: { nodes: [{ label: "a" }, { label: "c" }], edges: [{ label: "x" }], cites: [] }, rules: [{ name: "Admission", says: "reject", cites: [] }, { name: "Window", says: "w", cites: [] }] }
+  const s = diffSlice(was, now)
+  const prose = s.find(x => x.title === "Responsibility")!, flow = s.find(x => x.title === "Information flow")!, rules = s.find(x => x.title === "Rules, values and edge cases")!
+  expect(prose.kind === "prose" && prose.paras.map(p => p.mark)).toEqual(["changed", "added"])
+  expect(flow.kind === "diagram" && [flow.nodes[1].mark, flow.nodes[1].was, flow.note]).toEqual(["changed", "b", "1 node changed"])
+  expect(rules.kind === "rules" && rules.rows.map(r => r.mark)).toEqual(["changed", "added", "removed"])
+  expect(diffSlice(now, now).every(x => !x.changed)).toBe(true)
+})
+
+test("every illustration frame starts with the no-network policy, whatever the model wrote", () => {
+  const doc = framed('<meta http-equiv="Content-Security-Policy" content="default-src *"><script>fetch("https://x")</script>')
+  expect(doc.indexOf("Content-Security-Policy")).toBeLessThan(doc.indexOf("default-src *"))
+  expect(doc.startsWith(`<meta http-equiv="Content-Security-Policy" content="default-src 'none';`)).toBe(true)
+})
+
+test("plural agrees", () => {
+  expect([plural(0, "generation"), plural(1, "generation"), plural(2, "topic page")]).toEqual(["0 generations", "1 generation", "2 topic pages"])
+})

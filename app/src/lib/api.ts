@@ -53,6 +53,9 @@ export const write = {
   setLabels: (p: string, labels: string[], pickup?: string[]) => post(`projects/${enc(p)}/labels`, pickup ? { labels, pickup } : { labels }),
   setDelegation: (p: string, enabled: boolean) => post(`projects/${enc(p)}/delegation`, { enabled }),
   ship: (p: string, body: ShipBody) => post(`projects/${enc(p)}/emit`, body),
+  // the spec view (lib/view writeView): ask for a regeneration; mark changes read up to generation n
+  viewRegenerate: (p: string) => post(`projects/${enc(p)}/view/requests`, { kind: "regenerate" }),
+  viewRead: (p: string, n: number) => post(`projects/${enc(p)}/view/read`, { n }),
 }
 
 // ---------- what the unit answers (only the fields this page reads) ----------
@@ -151,7 +154,8 @@ export type Store = {
 let store: Store = { projects: null, project: null, data: null, loading: true, error: null, offline: false, failed: [], updated: null }
 const subs = new Set<() => void>()
 const set = (patch: Partial<Store>) => { store = { ...store, ...patch }; subs.forEach(f => f()) }
-export const useStore = () => useSyncExternalStore(f => { subs.add(f); return () => { subs.delete(f) } }, () => store)
+export const onStore = (f: () => void) => { subs.add(f); return () => { subs.delete(f) } }
+export const useStore = () => useSyncExternalStore(onStore, () => store)
 export const getStore = () => store
 /** Put what a write reported as stored on screen at once, ahead of the refresh that confirms it (11-22): the next
  *  press must see it, and a full refresh on a large project took seconds. */
