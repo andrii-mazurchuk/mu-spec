@@ -49,13 +49,13 @@ export default function Main() {
   }
   const regenerate = l.review || waiting ? undefined : async () => { const r = await writeView.regenerate(v.project); if (r.ok) l.reload(); else setSaid(r.message) }
   return (
-    <PageFrame title={`Overview · ${v.project}`} meta="What the project is, what changed since you last read, and where to read on." rail={<div data-block="changes" className="flex min-h-0 flex-1 flex-col gap-2">
+    <PageFrame title={`Overview · ${v.project || l.project || "…"}`} meta="What the project is, what changed since you last read, and where to read on." rail={<div data-block="changes" className="flex min-h-0 flex-1 flex-col gap-2">
       <h2 className="m-0 text-base font-semibold">What changed{!(first || empty || loading || waiting || !gens.length) && <span className="ml-2 text-xs font-normal text-muted-foreground">{unread} unread{v.readMark && ` · since ${v.readMark}`}</span>}</h2>
       {empty ? <p className="m-0 text-muted-foreground">not generated yet</p> : none ? NONE : loading || waiting ? <StateBlock state="loading" message="" />
         : <ChangeList generations={gens} slices={v.slices} sliceHref={HREF.sliceByName} citeHref={HREF.cite} compareHref={HREF.compareByName} allHref={HREF.changes}
             firstGeneration={first} readAt={read ? "just now" : v.readMark ?? undefined} onMarkRead={markRead} compact limit={Infinity} listClassName="min-h-0 flex-1 overflow-y-auto" />}
       {said && <p role="alert" className="m-0 text-sm">{said}</p>}
-    </div>} generation={<GenerationLine at={v.generated?.at ?? null} covered={v.generated?.covered} regenerate={{ pending: !!v.pendingRegenerate, onRegenerate: regenerate }} />}
+    </div>} generation={<GenerationLine at={v.generated?.at ?? null} covered={v.generated?.covered} regenerate={{ pending: !!v.pendingRegenerate, onRegenerate: regenerate, off: waiting ? (none ? "nothing read yet" : "reading…") : undefined }} />}
       note={loadNote(l, "This page")}>
       <Panel title="Status of the corpus" block="status">
         {l.status === "error" ? <StateBlock state="error" message={`The overview could not be read: ${l.error ?? "mu-spec refused"} at ${l.checked}.`} lastGood={l.lastGood} onRetry={l.reload} />
@@ -77,12 +77,12 @@ export default function Main() {
           : empty || !v.intent ? <><p className="m-0 text-muted-foreground">not generated yet: the intent layer word for word, until the first generation writes the presentation</p><IntentList entries={v.intentEntries} href={HREF.cite} /></>
           : <IntentPresentation text={v.intent} citeHref={HREF.cite} readHref={HREF.readIntent} versionsHref={first ? undefined : HREF.version("intent")} stale={v.intentStale} />}
       </Panel>
-      <Panel title="Topics" sub={`${v.topics.length} · quick access`} block="topics">
+      <Panel title="Topics" sub={waiting ? undefined : `${v.topics.length} · quick access`} block="topics">
         {none ? NONE : loading || waiting ? <StateBlock state="loading" message="" /> : empty ? <p className="m-0 text-muted-foreground">not generated yet</p>
           : !v.topics.length ? <TopicList topics={[]} href={HREF.topic} sliceHref={HREF.sliceByName} />
           : <><PageHub entries={v.topics.map(t => ({ group: t.illustration ? "Topic · illustration" : "Topic", label: t.title, href: HREF.topic(t.id), note: t.line }))} /><p className="m-0 text-xs"><a href={HREF.topics}>All topics →</a></p></>}
       </Panel>
-      <Panel title="Slices" sub={`${v.slices.length}, in the order data flows`} block="slices">
+      <Panel title="Slices" sub={waiting ? undefined : `${v.slices.length}, in the order data flows`} block="slices">
         {none ? NONE : loading || waiting ? <StateBlock state="loading" message="" /> : <SliceIndex slices={v.slices} href={HREF.slice} generated={!empty} sumHref={HREF.slices} />}
       </Panel>
     </PageFrame>

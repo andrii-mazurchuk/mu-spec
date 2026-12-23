@@ -108,7 +108,7 @@ export const topicPage = (id: string, title: string, s: CSlot<CTopic>): TopicPag
 })
 export const generation = (g: CGeneration): Generation => ({
   n: g.n, at: at(g.at), read: g.read_at ? at(g.read_at) : undefined,
-  note: `${g.read_at ? `read ${at(g.read_at)}` : "unread"} · covered ${plural(g.covered.length, "area")}`,
+  note: `${g.read_at ? `read ${at(g.read_at)}` : "unread"} · covered ${covered(g.covered, 0)}`,
   changes: g.changes.map(c => ({ slice: c.area, text: c.text, cites: c.cites, scope: scope(c.scope, c.area) })),
 })
 

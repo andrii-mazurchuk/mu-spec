@@ -14,6 +14,8 @@ export type Loaded = {
   checked: string
   lastGood?: string
   error?: string
+  /** the project asked for, known before any answer arrives */
+  project?: string
   reload: () => void
   /** review harness only (never set in the product): the slice a page opens by default, the illustration's simulated
    *  frame state, and the version page's fixture comparison */
@@ -25,7 +27,7 @@ let provider: Provider | null = null
 /** review.tsx only: answer every page from fixtures instead of mu-spec. */
 export const provideView = (p: Provider) => { provider = p }
 
-let current: Omit<Loaded, "reload"> & { project: string | null } = { project: null, view: null, status: "loading", checked: clock() }
+let current: Omit<Loaded, "reload" | "project"> & { project: string | null } = { project: null, view: null, status: "loading", checked: clock() }
 const subs = new Set<() => void>()
 const set = (next: Partial<typeof current>) => { current = { ...current, ...next }; subs.forEach(f => f()) }
 
@@ -64,7 +66,7 @@ export function useView(page: string): Loaded {
   if (provider) return provider(page)
   if (!project && !current.project) {
     const status = shell.offline ? "offline" : shell.projects && !shell.projects.length ? "error" : "loading"
-    return { view: null, status, checked: snap.checked, error: status === "error" ? "No projects yet." : shell.error ?? undefined, reload: () => {} }
+    return { view: null, status, checked: snap.checked, error: status === "error" ? "No projects yet." : shell.error ?? undefined, project: project ?? undefined, reload: () => {} }
   }
-  return { ...snap, reload: () => { if (current.project) void load(current.project) } }
+  return { ...snap, project: project ?? snap.project ?? undefined, reload: () => { if (current.project) void load(current.project) } }
 }

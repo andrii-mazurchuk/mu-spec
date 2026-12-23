@@ -20,8 +20,8 @@ function StaleMark({ reason }: { reason?: string }) {
 /** When the authored parts were generated, what that covered, and regenerate (not connected until generation is decided). */
 /** When the authored parts were generated, and on the overview the way to regenerate (J08). Regenerate only records a
  *  request in mu-spec's queue; a session on pu picks it up. Without `onRegenerate` it is not connected (disabled). */
-function GenerationLine({ at, covered, uncovered, regenerate }: { at: string | null; covered?: string; uncovered?: number; regenerate?: { pending?: boolean; onRegenerate?: () => void } }) {
-  const why = !regenerate?.onRegenerate ? "not connected yet" : regenerate.pending ? "requested · waiting for a session" : ""
+function GenerationLine({ at, covered, uncovered, regenerate }: { at: string | null; covered?: string; uncovered?: number; regenerate?: { pending?: boolean; onRegenerate?: () => void; off?: string } }) {
+  const why = regenerate?.off ? regenerate.off : !regenerate?.onRegenerate ? "not connected yet" : regenerate.pending ? "requested · waiting for a session" : ""
   return (
     <span className="text-sm">
       {at ? <>Generated {at}{uncovered ? ` · not covered by generation ${uncovered}` : covered && ` · covered ${covered}`}</> : "Never generated"}
