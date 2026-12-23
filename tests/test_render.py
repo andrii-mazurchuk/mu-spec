@@ -562,6 +562,18 @@ def test_a_quoted_id_is_test_data_and_is_never_rewritten():
         in ticket.body
 
 
+def test_an_unpadded_id_is_a_literal_and_is_never_rewritten():
+    """T-357's step 'S-1 does not exist' rendered as 'S-10 (was S-01) does not
+    exist' on S-26-T6's issue (forge, 12-23): the test's deliberately bad id,
+    unquoted. mu-spec never writes an id unpadded, so 'S-9' is text, not a
+    citation of S-09; the canonical spelling still is (MS-98)."""
+    body = "Send S-9 and expect 'unknown'; the shape comes from S-09."
+    payload = {**IMPL, "entries": [{**IMPL["entries"][0], "body": body}]}
+    ticket = render(payload, retired=RETIRED)
+    assert "Send S-9 and expect 'unknown'; the shape comes from S-19 (was S-09)." \
+        in ticket.body
+
+
 def test_an_id_shaped_token_that_is_no_id_renders_as_written():
     """T-641's example 'S-0' raised "identifier numbers start at 1" in the
     rewrite and cost unit S-645-T its issue (cut 15, 12-05). Text, not a crash."""
