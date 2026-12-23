@@ -93,7 +93,7 @@ ONE call for the whole Overview, because of the node proxy's per-call limit.
 - No slices means no slice topics: only the overview is filled.
 
 ## 3. Authored slots: `POST /view/generations {run, item, slots}`
-- A `slots` item may write only intent, changes, slice_index and topics. A slice or topic item may write only its own `slice:<name>` / `topic:<id>` slot.
+- A `slots` item may write only intent, changes and slice_index (not `topics`, since v3.1). A slice or topic item may write only its own `slice:<name>` / `topic:<id>` slot.
 - Naming a topic with no page adds a `topic:<id>` item to the run.
 - The item closes, and the run completes when every item is done.
 - A generation = a run. Its submissions are grouped under `n`.
