@@ -17,7 +17,7 @@ export default function Changes() {
   const never = !!l.view && !v.generated
   return (
     <PageFrame title="All changes" crumbs={[OVERVIEW, { label: "All changes" }]} meta={v.generations.length <= 1 ? plural(v.generations.length, "generation") : `${plural(v.generations.length, "generation")} · ${v.unread.length} unread, ${plural(changes, "change")}`}
-      generation={<GenerationLine at={v.generated?.at ?? null} covered={v.generated?.covered} />}
+      generation={<GenerationLine at={l.view ? v.generated?.at ?? null : undefined} covered={v.generated?.covered} />}
       note={l.status === "error" ? <StateBlock state="error" message={`The change history could not be read: ${l.error ?? "mu-spec refused"} at ${l.checked}.`} lastGood={l.lastGood} onRetry={l.reload} />
         : refused ? <StateBlock state="partial" message="The change history could not be read: mu-spec refused the generations read." onRetry={l.reload} /> : loadNote(l, "This list")}>
       {never ? <section data-block="firstgen" className="rounded-lg border bg-card p-4"><p className="m-0">Not generated yet: no generation has been written for this project, so there are no changes to list.</p></section>

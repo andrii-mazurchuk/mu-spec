@@ -55,7 +55,7 @@ export default function Main() {
         : <ChangeList generations={gens} slices={v.slices} sliceHref={HREF.sliceByName} citeHref={HREF.cite} compareHref={HREF.compareByName} allHref={HREF.changes}
             firstGeneration={first} readAt={read ? "just now" : v.readMark ?? undefined} onMarkRead={markRead} compact limit={Infinity} listClassName="min-h-0 flex-1 overflow-y-auto" />}
       {said && <p role="alert" className="m-0 text-sm">{said}</p>}
-    </div>} generation={<GenerationLine at={v.generated?.at ?? null} covered={v.generated?.covered} regenerate={{ pending: !!v.pendingRegenerate, onRegenerate: regenerate, off: waiting ? (none ? "nothing read yet" : "reading…") : undefined }} />}
+    </div>} generation={<GenerationLine at={l.view ? v.generated?.at ?? null : undefined} covered={v.generated?.covered} regenerate={{ pending: !!v.pendingRegenerate, onRegenerate: regenerate, off: waiting ? (none ? "nothing read yet" : "reading…") : undefined }} />}
       note={loadNote(l, "This page")}>
       <Panel title="Status of the corpus" block="status">
         {l.status === "error" ? <StateBlock state="error" message={`The overview could not be read: ${l.error ?? "mu-spec refused"} at ${l.checked}.`} lastGood={l.lastGood} onRetry={l.reload} />

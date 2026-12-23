@@ -61,7 +61,7 @@ export default function Version() {
   const pageHref = page === "intent" ? HREF.main : page.startsWith("topic:") ? HREF.topic(page.slice(6)) : HREF.slice(page)
   const crumbs = [...up, { label: never ? "Versions" : d?.previous ? `Versions: ${genLabel(d.previous)} → ${genLabel(d.current)}` : `Versions: ${d ? genLabel(d.current) : "…"} (first)` }]
   const title = label.replace(/^(\d+) /, "$1 · ")
-  const frame = { title, meta: "versions", crumbs, generation: <GenerationLine at={v.generated?.at ?? null} covered={v.generated?.covered} /> }
+  const frame = { title, meta: "versions", crumbs, generation: <GenerationLine at={l.view ? v.generated?.at ?? null : undefined} covered={v.generated?.covered} /> }
   if (never)
     return <PageFrame {...frame} note={<StateBlock state="empty" message="Not generated yet: there is no version of this page to show or compare." />}>
       <div data-block="versionbar"><p className="m-0 text-muted-foreground">Versions appear once a generation has written this page.</p></div>
