@@ -1,4 +1,4 @@
-# Spec view: the slot contract (v3, 2026-12-23)
+# Spec view: the slot contract (v3.1, 2026-12-23)
 
 mu-spec's half of the generated spec view. Built against the approved UI
 (claude-frontend-87, `projects/mu-spec-view`: `app/src/fixtures/spec.ts` shapes,
@@ -80,6 +80,17 @@ ONE call for the whole Overview, because of the node proxy's per-call limit.
   - `read`: ids by layer. For slots, the I and B layers. For a slice, its entries plus the T under its S. For a topic, its cites one hop out (parents, dependencies).
   - `changed`: ids in scope created or retired since the previous run, each with `now` and `area`; null on the first run.
   - `stale`, and `page` (the stored slot). For slots, also `slices` and `first`.
+
+
+## 2b. Topics (v3.1, Andrey 12-23)
+- **Every slice IS its own topic.** Its page is the `slice:<name>` slot, written in the TOPIC shape `{blocks, illustration?}`, one item per slice. Pages stored in the v3 slice shape (responsibility/data_flow/…) still serve; new writes must use the topic shape.
+- **Custom topics only on request:** `POST /projects/{p}/view/topics {id, title, line, slice?, entries}` (tool define_view_topic), and `{id, retire: true}` to retire one.
+  - `entries` is the topic's scope: a change to any of those entries (or to what its page cites) plans `topic:<id>`, and no other topic.
+  - `slice` places it under a slice; omitted means project-wide.
+- **The slots session no longer writes `topics`.** A `topics` slot stored before 12-23 keeps serving its topics as kind `generated` until retired.
+- `overview.topics` = one per slice with entries `{id: <slice>, page: "slice:<slice>", kind: "slice", …}`, then the custom and generated ones `{id, page: "topic:<id>", kind, title, line, slice, illustration, touches, stale}`.
+- `overview.slices[].page` is `topic` | `legacy` | null. `explained` is only for legacy pages.
+- No slices means no slice topics: only the overview is filled.
 
 ## 3. Authored slots: `POST /view/generations {run, item, slots}`
 - A `slots` item may write only intent, changes, slice_index and topics. A slice or topic item may write only its own `slice:<name>` / `topic:<id>` slot.

@@ -144,6 +144,69 @@ def _runs(store: ProjectStore, project: str) -> dict[str, dict]:
     return runs
 
 
+TOPICS = "topics"
+
+
+def _topic_defs(store: ProjectStore, project: str) -> dict[str, dict]:
+    """The live custom topics, by id. Custom topics are defined on request
+    (define_view_topic: title, line, the slice it sits under, the entries it
+    is about); topics a slots session named before 12-23 keep serving as
+    `generated` until retired. A slice's own topic is not here: it is the
+    slice page, one per slice, computed."""
+    out: dict[str, dict] = {}
+    legacy = (_latest_slots(store, project).get("topics") or {}).get("value") or []
+    for t in legacy:
+        out[t["id"]] = {"id": t["id"], "title": t["title"], "line": t["line"], "slice": None,
+                        "entries": list(t.get("cites") or []), "kind": "generated"}
+    for line in store.read_view(project, TOPICS):
+        if line.get("retired"):
+            out.pop(line["id"], None)
+        else:
+            out[line["id"]] = {**{k: line.get(k) for k in ("id", "title", "line", "slice")},
+                               "entries": list(line.get("entries") or []), "kind": "custom"}
+    return out
+
+
+def _topic_scope(graph: Graph, topic: dict, page: Any) -> set:
+    """What a custom topic is about: its declared entries (at their live
+    heads) and what the page cites. A change there regenerates it; nothing
+    else does (Andrey 12-23: update that topic, not the others)."""
+    out = set()
+    for c in list(topic.get("entries") or []) + _cites(page):
+        try:
+            out.add(_live_head(graph, parse(c)))
+        except InvalidIdentifier:
+            continue
+    return out
+
+
+def define_topic(store: ProjectStore, project: str, body: dict,
+                 now_fn: Callable[[], float] = time.time) -> dict:
+    """Create, update or retire a custom topic -- only ever on request. The
+    page itself is written by a page session on the next regenerate."""
+    graph, manifest = store.load_graph(project), store.load_manifest(project)
+    tid = body.get("id")
+    if not isinstance(tid, str) or not tid or not tid.replace("-", "").isalnum() \
+            or tid != tid.lower():
+        raise ViewError("'id' is lowercase letters, digits and '-'")
+    if body.get("retire") is True:
+        if tid not in _topic_defs(store, project):
+            raise ViewError(f"no live topic {tid!r}")
+        store.append_view(project, TOPICS, {"id": tid, "retired": True, "at": now_fn()})
+        return {"project": project, "id": tid, "retired": True}
+    chk = _Check(graph, manifest)
+    chk.fields("topic", body, ("id", "title", "line", "entries"), ("slice", "retire"))
+    chk.text("topic.title", body["title"], CAPS["topic_title"])
+    chk.text("topic.line", body["line"], CAPS["topic_line"])
+    chk.cites("topic.entries", body["entries"])
+    if body.get("slice") is not None and body["slice"] not in manifest.slices:
+        raise ViewError(f"'slice': {body['slice']!r} is not a slice")
+    record = {"id": tid, "title": body["title"], "line": body["line"],
+              "slice": body.get("slice"), "entries": list(body["entries"]), "at": now_fn()}
+    store.append_view(project, TOPICS, record)
+    return {"project": project, **record, "kind": "custom"}
+
+
 def _open_run(store: ProjectStore, project: str) -> dict | None:
     return next((r for r in _runs(store, project).values() if r["status"] == "open"), None)
 
@@ -186,22 +249,34 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
             "name": name, "entries": len(entries), "layers": per, "reached": reached,
             "tests": len(_tests_under(graph, [e.id for e in entries if e.id.layer == SPEC])),
             "line": line["text"] if line else None,
-            "explained": None if page is None else {
+            # `page`: "topic" (the slice's topic page, 12-23), "legacy" (the
+            # v3 slice shape, still served) or null (not generated).
+            "page": None if page is None else ("topic" if "blocks" in page else "legacy"),
+            "explained": None if page is None or "blocks" in page else {
                 "data_flow": bool(page.get("data_flow")), "info_flow": bool(page.get("info_flow")),
                 "gates": bool(page.get("gates"))},
             "stale": _stale(graph, manifest, [line, page]),
         })
 
     intent = slots.get("intent", {}).get("value")
-    topic_list = slots.get("topics", {}).get("value") or []
+    # Every slice with entries is a topic (its page), then the custom topics.
     topics = []
-    for t in topic_list:
+    for s in slices:
+        if not s["entries"]:
+            continue
+        page = slots.get(f"slice:{s['name']}", {}).get("value") or {}
+        topics.append({"id": s["name"], "page": f"slice:{s['name']}", "kind": "slice",
+                       "title": s["name"], "line": s["line"], "slice": s["name"],
+                       "illustration": bool(page.get("illustration")),
+                       "touches": [s["name"]], "stale": s["stale"]})
+    for t in _topic_defs(store, project).values():
         page = slots.get(f"topic:{t['id']}", {}).get("value") or {}
-        touched = sorted({_area(graph, manifest, _live_head(graph, parse(c)))
-                          for c in _cites([t, page])} - {"project"})
-        topics.append({"id": t["id"], "title": t["title"], "line": t["line"],
+        touched = sorted({_area(graph, manifest, i) for i in _topic_scope(graph, t, page)}
+                         - {"project"})
+        topics.append({"id": t["id"], "page": f"topic:{t['id']}", "kind": t["kind"],
+                       "title": t["title"], "line": t["line"], "slice": t["slice"],
                        "illustration": bool(page.get("illustration")), "touches": touched,
-                       "stale": _stale(graph, manifest, [t, page])})
+                       "stale": _stale(graph, manifest, page)})
 
     gens = _generations(store, project)
     mark = _read_mark(store, project)
@@ -282,8 +357,8 @@ def _plan(store: ProjectStore, project: str, events) -> tuple[list[dict], int]:
     """The work a regenerate needs, computed from the graph (contract v3).
     `slots` always; a slice item per slice with entries that has no page,
     has entries changed since the last run, or whose page cites a retired
-    entry; a topic item per stored topic whose cites changed or went stale.
-    Pages nothing touched get no item."""
+    entry; a topic item per custom topic (defined on request) with no page, a
+    change in its scope, or a stale cite. Pages nothing touched get no item."""
     graph, manifest = store.load_graph(project), store.load_manifest(project)
     runs = _runs(store, project)
     since = max((r["log_seq"] for r in runs.values()), default=None)
@@ -298,11 +373,11 @@ def _plan(store: ProjectStore, project: str, events) -> tuple[list[dict], int]:
             _area(graph, manifest, _live_head(graph, i)) == name for i in changed)
         if page is None or moved or _stale(graph, manifest, page["value"]):
             items.append({"id": f"slice:{name}", "kind": "slice", "target": name})
-    for t in (slots.get("topics") or {}).get("value") or []:
+    for t in _topic_defs(store, project).values():
         page = slots.get(f"topic:{t['id']}")
-        cites = {parse(c) for c in _cites([t, page["value"] if page else None])}
-        if page is None or (changed is not None and cites & changed) \
-                or _stale(graph, manifest, [t, page["value"]]):
+        scope = _topic_scope(graph, t, page["value"] if page else None)
+        moved = changed is not None and any(_live_head(graph, i) in scope for i in changed)
+        if page is None or moved or _stale(graph, manifest, page["value"]):
             items.append({"id": f"topic:{t['id']}", "kind": "topic", "target": t["id"]})
     return items, events._last_seq()
 
@@ -402,7 +477,7 @@ def scope(store: ProjectStore, project: str, run_id: str, item_id: str, events) 
     if item["kind"] == "slots":
         ids = [e.id for e in graph.entries() if e.id.layer in (INTENT, BEHAVIOUR)]
         page = {k: (slots.get(k) or {}).get("value")
-                for k in ("intent", "slice_index", "topics")}
+                for k in ("intent", "slice_index")}
         in_scope = None  # project-wide: the change lines need every area
         extra = {"slices": list(manifest.slices),
                  "first": not previous}
@@ -415,10 +490,9 @@ def scope(store: ProjectStore, project: str, run_id: str, item_id: str, events) 
         in_scope = item["target"]
         extra = {}
     else:
-        listed = next((t for t in (slots.get("topics") or {}).get("value") or []
-                       if t["id"] == item["target"]), None)
+        listed = _topic_defs(store, project).get(item["target"])
         page = (slots.get(item["id"]) or {}).get("value")
-        cited = {_live_head(graph, parse(c)) for c in _cites([listed, page])}
+        cited = _topic_scope(graph, listed or {}, page)
         around = set(cited)
         for i in cited:  # one hop: what the cited entries stand on and need
             around.update(graph.parents(i))
@@ -566,68 +640,58 @@ def _check_slot(chk: _Check, name: str, value: Any, topic_ids: set[str], first: 
             chk.text(f"{w}.lines.{s}.text", line["text"], CAPS["line"])
             chk.cites(f"{w}.lines.{s}.cites", line["cites"])
     elif name.startswith("slice:"):
+        # Andrey 12-23: the slice page IS the slice's topic -- one visual
+        # page per slice, in the topic shape. Pages stored in the old slice
+        # shape still serve; new writes use this one.
         if name[len("slice:"):] not in chk.manifest.slices:
             chk.fail(w, f"{name[len('slice:'):]!r} is not a slice")
-        chk.fields(w, value, ("responsibility", "rules"), ("data_flow", "info_flow", "gates"))
-        chk.fields(f"{w}.responsibility", value["responsibility"], ("body", "cites"))
-        chk.paras(f"{w}.responsibility.body", value["responsibility"]["body"],
-                  CAPS["responsibility"])
-        chk.cites(f"{w}.responsibility.cites", value["responsibility"]["cites"])
-        for flow in ("data_flow", "info_flow"):
-            if value.get(flow) is not None:
-                chk.diagram(f"{w}.{flow}", value[flow])
-        if value.get("gates") is not None:
-            chk.rules(f"{w}.gates", value["gates"], CAPS["gates"])
-        chk.rules(f"{w}.rules", value["rules"], CAPS["rules"])
-    elif name == "topics":
-        if not isinstance(value, list) or not value:
-            chk.fail(w, "must be a non-empty list of topics")
-        for i, t in enumerate(value):
-            chk.fields(f"{w}[{i}]", t, ("id", "title", "line", "cites"))
-            if not isinstance(t["id"], str) or not t["id"].replace("-", "").isalnum():
-                chk.fail(f"{w}[{i}].id", "letters, digits and '-' only")
-            chk.text(f"{w}[{i}].title", t["title"], CAPS["topic_title"])
-            chk.text(f"{w}[{i}].line", t["line"], CAPS["topic_line"])
-            chk.cites(f"{w}[{i}].cites", t["cites"])
+        _check_topic_page(chk, w, value)
     elif name.startswith("topic:"):
         if name[len("topic:"):] not in topic_ids:
-            chk.fail(w, f"topic {name[len('topic:'):]!r} is not in 'topics'")
-        chk.fields(w, value, ("blocks",), ("illustration",))
-        if not isinstance(value["blocks"], list) or not value["blocks"]:
-            chk.fail(f"{w}.blocks", "must be a non-empty list of blocks")
-        total = 0
-        for i, b in enumerate(value["blocks"]):
-            bw = f"{w}.blocks[{i}]"
-            kind = b.get("type") if isinstance(b, dict) else None
-            if kind == "text":
-                chk.fields(bw, b, ("type", "title", "body", "cites"))
-                total += chk.paras(f"{bw}.body", b["body"], CAPS["blocks"])
-                chk.cites(f"{bw}.cites", b["cites"])
-            elif kind == "diagram":
-                total += chk.diagram(bw, b, ("type", "title", "nodes", "edges", "cites"))
-            elif kind == "rules":
-                chk.fields(bw, b, ("type", "title", "rows"))
-                total += chk.rules(f"{bw}.rows", b["rows"], CAPS["blocks"])
-            else:
-                chk.fail(bw, "'type' must be one of text, diagram, rules")
-            total += chk.text(f"{bw}.title", b["title"], CAPS["block_title"])
-        if total > CAPS["blocks"]:
-            chk.fail(f"{w}.blocks", f"{total} chars, over the cap of {CAPS['blocks']}")
-        ill = value.get("illustration")
-        if ill is not None:
-            chk.fields(f"{w}.illustration", ill, ("srcdoc", "controls"))
-            if not isinstance(ill["srcdoc"], str) or not ill["srcdoc"].strip():
-                chk.fail(f"{w}.illustration.srcdoc", "must be non-empty text")
-            if len(ill["srcdoc"]) > CAPS["srcdoc"]:
-                chk.fail(f"{w}.illustration.srcdoc",
-                         f"{len(ill['srcdoc'])} chars, over the cap of {CAPS['srcdoc']}")
-            chk.text(f"{w}.illustration.controls", ill["controls"], CAPS["controls"])
+            chk.fail(w, f"topic {name[len('topic:'):]!r} is not a defined topic; a custom "
+                        "topic is created on request with define_view_topic")
+        _check_topic_page(chk, w, value)
     else:
         chk.fail(w, "unknown slot; slots are intent, changes, slice_index, slice:<name>, "
-                    "topics, topic:<id>")
+                    "topic:<id>")
 
 
-SLOTS_ITEM_MAY_WRITE = ("intent", "changes", "slice_index", "topics")
+def _check_topic_page(chk: _Check, w: str, value: Any):
+    chk.fields(w, value, ("blocks",), ("illustration",))
+    if not isinstance(value["blocks"], list) or not value["blocks"]:
+        chk.fail(f"{w}.blocks", "must be a non-empty list of blocks")
+    total = 0
+    for i, b in enumerate(value["blocks"]):
+        bw = f"{w}.blocks[{i}]"
+        kind = b.get("type") if isinstance(b, dict) else None
+        if kind == "text":
+            chk.fields(bw, b, ("type", "title", "body", "cites"))
+            total += chk.paras(f"{bw}.body", b["body"], CAPS["blocks"])
+            chk.cites(f"{bw}.cites", b["cites"])
+        elif kind == "diagram":
+            total += chk.diagram(bw, b, ("type", "title", "nodes", "edges", "cites"))
+        elif kind == "rules":
+            chk.fields(bw, b, ("type", "title", "rows"))
+            total += chk.rules(f"{bw}.rows", b["rows"], CAPS["blocks"])
+        else:
+            chk.fail(bw, "'type' must be one of text, diagram, rules")
+        total += chk.text(f"{bw}.title", b["title"], CAPS["block_title"])
+    if total > CAPS["blocks"]:
+        chk.fail(f"{w}.blocks", f"{total} chars, over the cap of {CAPS['blocks']}")
+    ill = value.get("illustration")
+    if ill is not None:
+        chk.fields(f"{w}.illustration", ill, ("srcdoc", "controls"))
+        if not isinstance(ill["srcdoc"], str) or not ill["srcdoc"].strip():
+            chk.fail(f"{w}.illustration.srcdoc", "must be non-empty text")
+        if len(ill["srcdoc"]) > CAPS["srcdoc"]:
+            chk.fail(f"{w}.illustration.srcdoc",
+                     f"{len(ill['srcdoc'])} chars, over the cap of {CAPS['srcdoc']}")
+        chk.text(f"{w}.illustration.controls", ill["controls"], CAPS["controls"])
+
+
+# The slots session no longer names topics (Andrey 12-23: custom topics only
+# on request). A `topics` slot stored before that still serves.
+SLOTS_ITEM_MAY_WRITE = ("intent", "changes", "slice_index")
 
 
 def submit_generation(store: ProjectStore, project: str, body: dict,
@@ -652,9 +716,7 @@ def submit_generation(store: ProjectStore, project: str, body: dict,
         stray = sorted(set(slots) - set(allowed))
         if stray:
             raise ViewError(f"{item_id} may write only {list(allowed)}, not {stray}")
-        stored = _latest_slots(store, project)
-        topic_list = slots.get("topics") or (stored.get("topics") or {}).get("value") or []
-        topic_ids = {t["id"] for t in topic_list if isinstance(t, dict) and "id" in t}
+        topic_ids = set(_topic_defs(store, project))
         first = not any(r["n"] < run["n"] for r in runs.values())
         chk = _Check(graph, manifest)
         for name in slots:
@@ -662,14 +724,7 @@ def submit_generation(store: ProjectStore, project: str, body: dict,
         at = now_fn()
         store.append_view(project, GENERATIONS, {"n": run["n"], "at": at, "run": run_id,
                                                  "item": item_id, "slots": slots})
-        added = []
-        if "topics" in slots:
-            for t in slots["topics"]:
-                key = f"topic:{t['id']}"
-                if key not in stored and key not in run["items"]:
-                    added.append({"id": key, "kind": "topic", "target": t["id"]})
-            if added:
-                store.append_view(project, REQUESTS, {"id": run_id, "add_items": added})
+        added: list[dict] = []
         store.append_view(project, REQUESTS, {"id": run_id, "item": item_id,
                                               "status": "done", "at": at})
     after = _run_json(_runs(store, project)[run_id])
