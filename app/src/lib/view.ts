@@ -105,7 +105,7 @@ export const framed = (srcdoc: string) => FRAME_CSP + srcdoc
 export const scope = (s: CGeneration["changes"][number]["scope"], area: string) =>
   `${s.layers.join(", ")} · ${s.entries} ${s.entries === 1 ? "entry" : "entries"} · ${s.areas.length === 1 && s.areas[0] === area ? `${area} only` : s.areas.join(", ")}`
 /** What a generation covered: "1 slice, 1 topic". Topics come from v3's topics_covered, else from "topic:" names. */
-const covered = (names: string[], topics?: string[]) => { const t = topics?.length ?? names.filter(n => n.startsWith("topic:")).length, s = names.filter(n => !n.startsWith("topic:")).length; return `${plural(s, "slice")}${t ? `, ${plural(t, "topic")}` : ""}` }
+const covered = (names: string[], topics?: string[]) => { const t = topics?.length ?? names.filter(n => n.startsWith("topic:")).length, s = names.filter(n => !n.startsWith("topic:")).length; return !s && !t ? "the overview only" : `${plural(s, "slice")}${t ? `, ${plural(t, "topic")}` : ""}` }
 
 // ---------- adapters (pure; tested in view.test.ts) ----------
 const diagram = (d?: CDiagram): Diagram | undefined => d && { nodes: d.nodes.map(n => ({ label: n.label })), edges: d.edges.map(e => ({ label: e.label })), cites: d.cites }

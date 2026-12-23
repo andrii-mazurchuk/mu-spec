@@ -26,7 +26,7 @@ export default function Slice() {
       : !gen ? <Block title={title} citeHref={HREF.cite}><p className="m-0 text-muted-foreground">not generated yet</p></Block>
       : <Block title={title} cites={cites} citeHref={HREF.cite} empty={!has}>{first && d.stale && <StateBlock state="stale" message={d.stale} />}{content}</Block>
   return (
-    <PageFrame title={`${i + 1} · ${s.name}`} crumbs={[OVERVIEW, SLICES_AT, { label: `${i + 1} ${s.name}` }]} meta={<>{s.entries} entries{gen && <> · <a href={HREF.version(s.name)}>versions: compare with the previous generation</a></>}</>} generation={<GenerationLine at={l.view ? v.generated?.at ?? null : undefined} covered={v.generated?.covered} uncovered={uncovered ? v.generated!.n : undefined} />}
+    <PageFrame title={`${i + 1} · ${s.name}`} crumbs={[OVERVIEW, SLICES_AT, { label: `${i + 1} ${s.name}` }]} meta={<>{s.entries} entries{gen && <> · <a href={HREF.version(s.name)}>versions: compare with the previous generation</a></>}</>} generation={<GenerationLine at={l.view ? v.generated?.at ?? null : undefined} covered={v.generated?.covered} open={v.generated?.open} uncovered={uncovered ? v.generated!.n : undefined} />}
       note={failed ? <StateBlock state="error" message={`The explanations for this slice could not be read: ${l.error ?? "mu-spec refused"} at ${l.checked}.`} lastGood={l.lastGood} onRetry={l.reload} /> : pagesFailed ? <StateBlock state="partial" message="The explanations could not be read: mu-spec refused the pages read. The counts on this page are current." onRetry={l.reload} /> : loadNote(l, "This slice")}>
       <div data-block="where" className="rounded-sm border p-3">
         <SliceNav position={i + 1} total={v.slices.length}
