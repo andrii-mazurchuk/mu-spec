@@ -905,6 +905,23 @@ def _tools() -> list[dict[str, Any]]:
             ("project",),
         ),
         tool(
+            "define_view_topic",
+            "Create, update or retire a CUSTOM spec-view topic -- only on a "
+            "person's request (Andrey 12-23: every slice is already its own "
+            "topic; custom ones are added on request, never invented). "
+            "`id` lowercase letters/digits/'-'; `title` <= 80; `line` <= 160; "
+            "`slice` the slice it sits under (omit for project-wide); "
+            "`entries` the live entries it is about -- a change to any of them "
+            "regenerates this topic and no other. `retire: true` with `id` "
+            "removes it. The page is written by a page session on the next "
+            "regenerate.",
+            "POST", "/projects/{project}/view/topics",
+            {"project": s, "id": s, "title": s, "line": s, "slice": s,
+             "entries": {"type": "array", "items": {"type": "string"}},
+             "retire": {"type": "boolean"}},
+            ("project", "id"),
+        ),
+        tool(
             "claim_view_work",
             "A view session's first call: take the oldest open work item of "
             "your kind -- `slots` (view.slots: intent, changes, slice index, "
@@ -934,26 +951,24 @@ def _tools() -> list[dict[str, Any]]:
         tool(
             "submit_view_generation",
             "Submit your claimed work item into its run (`run`, `item`): a "
-            "`slots` item writes only intent, changes, slice_index and topics; "
-            "a `slice:<name>` or `topic:<id>` item writes only that slot. A "
-            "slot not sent keeps its last version. Naming a topic in `topics` "
-            "that has no page adds a topic item to the run for a page "
-            "session. The item closes; the run completes when all are done. "
-            "Slots: `intent` "
-            "{headline, body:[para], cites}; `changes` [{area: slice|"
+            "`slots` item writes only intent, changes and slice_index; a "
+            "`slice:<name>` or `topic:<id>` item writes only that slot. A slot "
+            "not sent keeps its last version. Topics are never named here: "
+            "every slice IS its own topic (its `slice:<name>` page), and "
+            "custom topics are defined on request (define_view_topic). The "
+            "item closes; the run completes when all are done. Slots: "
+            "`intent` {headline, body:[para], cites}; `changes` [{area: slice|"
             "'project', text, cites}] (never on the first generation); "
             "`slice_index` {order:[slice], lines:{slice:{text, cites}}}; "
-            "`slice:<name>` {responsibility:{body:[para], cites}, data_flow?, "
-            "info_flow?, gates?:[rule], rules:[rule]}; `topics` [{id, title, "
-            "line, cites}]; `topic:<id>` {blocks:[block], illustration?:"
-            "{srcdoc, controls}}. A diagram is a CHAIN {nodes:[{label}], "
+            "`slice:<name>` and `topic:<id>` are topic pages {blocks:[block], "
+            "illustration?:{srcdoc, controls}}. A diagram is a CHAIN {nodes:[{label}], "
             "edges:[{label}], cites} with one edge fewer than nodes; a rule is "
             "{name, says, cites} (a case is a rule row); a block is {type: "
             "text|diagram|rules, title, ...}. Every text item cites >= 1 live "
             "entry; cites go in `cites`, never an identifier in the reading "
             "text. Caps (chars): headline 120, intent body 1200, change line "
-            "160 (1400 total), slice line 240, responsibility 1600, diagram "
-            "400, gates 600, rules 2400, topic title 80 / line 160, blocks 4000, "
+            "160 (1400 total), slice line 240, diagram "
+            "400, blocks 4000 per page, "
             "block title 80, controls 200, srcdoc 60000. Never write a number "
             "a reader could get from the graph: counts are computed on load. "
             "One refusal (a 400 naming slot and rule) refuses the whole "
@@ -1810,6 +1825,7 @@ _ROUTES: list[tuple[str, "re.Pattern[str]", str]] = [
     ("GET", re.compile(rf"^/projects/{_P}/view/pages$"), "view_pages"),
     ("POST", re.compile(rf"^/projects/{_P}/view/read$"), "view_read"),
     ("GET", re.compile(rf"^/projects/{_P}/view/scope$"), "view_scope"),
+    ("POST", re.compile(rf"^/projects/{_P}/view/topics$"), "view_topic"),
     # Unit-wide: the pu watch reads open items, and a session claims the next.
     ("GET", re.compile(r"^/view/work$"), "view_work"),
     ("POST", re.compile(r"^/view/work/claim$"), "view_claim"),
@@ -2507,6 +2523,8 @@ def _view(name, store, project, body, query, now_fn, inbox, issues,
         return 201, JSON, json.dumps(view.regenerate(store, project, body, events, now_fn))
     if name == "view_requests":
         return 200, JSON, json.dumps(view.list_runs(store, project, query.get("status")))
+    if name == "view_topic":
+        return 201, JSON, json.dumps(view.define_topic(store, project, body, now_fn))
     if name == "view_work":
         return 200, JSON, json.dumps(view.open_work(store))
     if name == "view_claim":

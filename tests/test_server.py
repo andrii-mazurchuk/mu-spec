@@ -1944,6 +1944,7 @@ def test_every_route_an_agent_could_call_is_declared(store, prompts):
         "view_pages": "get_view_pages",
         "view_read": None,
         "view_scope": "get_view_scope",
+        "view_topic": "define_view_topic",
         "view_claim": "claim_view_work",
         # Unit-wide open items: the pu watch reads it over HTTP; a session
         # claims instead of listing.

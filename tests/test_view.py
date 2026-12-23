@@ -25,8 +25,11 @@ def test_overview_counts_layers_and_slices(store, prompts):
     assert out["slices"] == [{"name": "listings", "entries": 3,
                               "layers": {"B": 1, "A": 1, "S": 1},
                               "reached": "S", "tests": 1,
-                              "line": None, "explained": None, "stale": []}]
-    assert out["intent"] is None and out["topics"] == []
+                              "line": None, "page": None, "explained": None, "stale": []}]
+    assert out["intent"] is None
+    # Every slice with entries is its own topic (Andrey 12-23).
+    assert [t["id"] for t in out["topics"]] == ["listings"]
+    assert out["topics"][0]["kind"] == "slice" and out["topics"][0]["page"] == "slice:listings"
     assert out["intent_entries"] == [{"id": "I-01", "title": "Buyers can find sellers"}]
     assert out["read_mark"] == {"n": 0, "at": None}
     assert out["pending"] == {"regenerate": None}
@@ -56,7 +59,9 @@ def test_overview_reached_is_the_deepest_layer_with_entries(store, prompts):
     _, out = call(store, prompts, "GET", "/projects/m/view/overview")
     empty = next(s for s in out["slices"] if s["name"] == "empty-one")
     assert empty == {"name": "empty-one", "entries": 0, "layers": {"B": 0, "A": 0, "S": 0},
-                     "reached": None, "tests": 0, "line": None, "explained": None, "stale": []}
+                     "reached": None, "tests": 0, "line": None, "page": None,
+                     "explained": None, "stale": []}
+    assert "empty-one" not in [t["id"] for t in out["topics"]]  # no entries, no topic
 
 
 def test_coverage_lists_behaviours_untested_first(store, prompts):
