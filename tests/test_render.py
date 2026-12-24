@@ -667,6 +667,28 @@ def test_past_the_compact_section_optional_sections_drop_in_order():
         _render(payload, None, None, (), None, level=0).body)
 
 
+def test_read_context_goes_to_titles_before_it_is_dropped():
+    """MS (12-24, spec self-rebuild S-335): read-only interfaces alone push a
+    body past the ceiling. They go as id + title first, never straight from
+    ~49k of interfaces to no context at all."""
+    from mu_spec.emit import contract_of
+    from mu_spec.render import BODY_LIMIT, FOLLOW_UP_ROOM, _render
+
+    face = "```python\n" + "def f(): ...\n" * 300 + "```"
+    payload = {**IMPL, "read_set": [{"id": f"S-{100 + i}", "title": f"dependency {i}",
+                                    "body": face} for i in range(20)]}
+    assert len(_render(payload, None, None, (), None, level=0).body) > BODY_LIMIT
+
+    ticket = render(payload)
+    assert len(ticket.body) <= BODY_LIMIT - FOLLOW_UP_ROOM
+    reads = ticket.body.split("## Read-only context")[1].split("\n## ")[0]
+    assert "`S-100` — dependency 0" in reads and "`S-119` — dependency 19" in reads
+    assert "def f()" not in reads
+    assert "*Omitted to fit the tracker:* Read-only context interfaces" in ticket.body
+    assert contract_of(ticket.body) == contract_of(
+        _render(payload, None, None, (), None, level=0).body)
+
+
 def test_a_small_unit_renders_exactly_as_before():
     from mu_spec.render import _render
 
