@@ -323,8 +323,13 @@ def render(
 # sections below go, in this order. The contract, the write set, blockers,
 # overlap, lineage and the machine block never do -- so `contract_of` cannot
 # move -- and a contract too large alone is still refused by whoever emits.
+# `read_faces` is a step, not a payload field: the read set's interfaces go
+# before the read set itself, so a body ~49k of interfaces over the line keeps
+# its pointers (spec self-rebuild S-335, 12-24) instead of losing all context.
+_READ_FACES = "read_faces"
 _DROP_ORDER = (
     ("tests_pending", "Specified but not yet implemented"),
+    (_READ_FACES, "Read-only context interfaces"),
     ("read_set", "Read-only context"),
     ("justification", "Why this exists"),
     ("tests", "Scenarios that judge this"),
@@ -365,8 +370,14 @@ def _render(payload, repo, cut_seq, extra_labels, batch, existing=frozenset(), r
             level: int) -> Ticket:
     inline = level == 0
     dropped = {field for field, _ in _DROP_ORDER[:max(0, level - 2)]}
-    omitted = [heading for field, heading in _DROP_ORDER
-               if field in dropped and payload.get(field)]
+    def _lost(field: str) -> bool:
+        if field not in dropped:
+            return False
+        if field == _READ_FACES:  # named only until the read set itself goes
+            return bool(payload.get("read_set")) and "read_set" not in dropped
+        return bool(payload.get(field))
+
+    omitted = [heading for field, heading in _DROP_ORDER if _lost(field)]
     payload = {k: v for k, v in payload.items() if k not in dropped or k == "file_scope"}
     if not payload.get("issued"):
         raise ValueError(
@@ -543,7 +554,7 @@ def _render(payload, repo, cut_seq, extra_labels, batch, existing=frozenset(), r
             out.append(cite(anchor_body, _text(anchor_body["body"])))
         for entry in context:
             out.append(line(entry))
-            face = _interface(entry)
+            face = _interface(entry) if _READ_FACES not in dropped else ""
             if face:
                 out.append(cite(entry, face))
 
