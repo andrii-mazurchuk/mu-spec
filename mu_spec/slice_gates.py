@@ -44,7 +44,7 @@ from mu_spec.gates import (
     test_facts,
 )
 from mu_spec.graph import Graph
-from mu_spec.identifiers import SPEC, TEST, Identifier, InvalidIdentifier, parse, sort_key
+from mu_spec.identifiers import INTENT, SPEC, TEST, Identifier, InvalidIdentifier, parse, sort_key
 from mu_spec.storage import Manifest
 
 DEPENDENCY_CYCLE = "dependency_cycle"
@@ -57,6 +57,7 @@ UNDECLARED_PATH = "undeclared_path"
 # the project declares modules at all. M7: a sweep banning what a sibling's
 # code, in a file the sweep covers, has to contain.
 NO_MODULE = "no_module"
+UNPLACED = "unplaced"
 SWEEP_COLLISION = "sweep_collision"
 # A test body naming a file no module declares (10-28). Reported only: a
 # person may ship ahead of the tests; the delegated press is what it guards.
@@ -315,6 +316,25 @@ def undeclared_test_paths(manifest: Manifest, graph: Graph) -> list[Finding]:
             "that needs it, or drop the path",
         )
         for i, paths in t_path_gaps(manifest, graph).items()
+    ]
+
+
+def unplaced(manifest: Manifest, graph: Graph) -> list[Finding]:
+    """Andrey 12-24: a live B, A or S entry in no slice, once the project has
+    slices. Report-only: new functionality may arrive before the slicing that
+    should own it, so an amendment is never refused for it. I sits above
+    slicing; a T resolves its column from its S."""
+    if not manifest.slices:
+        return []
+    placed = {i for sl in manifest.slices.values() for i in sl.members}
+    return [
+        Finding(
+            UNPLACED, entry.id,
+            "in no slice, so no slice derives from it -- place it in the slice "
+            "that owns it (place_entries), or split a new slice for it",
+        )
+        for entry in graph.entries()
+        if entry.id.layer not in (INTENT, TEST) and entry.id not in placed
     ]
 
 

@@ -671,6 +671,7 @@ _REMEDIES = {
     "no_module": "declare the module that implements it (declare_module)",
     "sweep_collision": "narrow the sweep or rename the sibling's token",
     "undeclared_test_path": "declare the test module under its test directory",
+    "unplaced": "place it in the slice that owns it (place_entries)",
 }
 ALL_KINDS = tuple(_REMEDIES)
 # MS-41 (G-Q1, G-Q3): kinds that parsed a language, no longer computed. A

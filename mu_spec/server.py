@@ -442,6 +442,29 @@ def _tools() -> list[dict[str, Any]]:
             ("project", "slice", "into", "members"),
         ),
         tool(
+            "place_entries",
+            "Put entries that landed in NO slice into an existing slice. A "
+            "behaviour written after slicing with no `slice` named belongs to "
+            "no slice, so no slice's architecture ever derives from it; "
+            "check_gates reports each such live B/A/S as `unplaced`. This "
+            "adds them to `slice`'s members: nothing is renumbered or "
+            "superseded, membership is a set. It never moves an entry some "
+            "slice already owns (that is split_slice), and takes no I or T "
+            "entry (intent sits above slicing; a test follows its spec). "
+            "Refused with the findings, and nothing written, if the "
+            "placement would break the slice structure (e.g. a cycle). Put "
+            "the reason in `note`.",
+            "POST",
+            "/projects/{project}/slices/{slice}/place",
+            {
+                "project": s,
+                "slice": s,
+                "entries": {"type": "array", "items": {"type": "string"}},
+                "note": s,
+            },
+            ("project", "slice", "entries"),
+        ),
+        tool(
             "raise_issue",
             "File a request against another slice's entry, then proceed on "
             "your own stated assumption. There is no agent-to-agent channel "
@@ -1128,7 +1151,8 @@ def _tools() -> list[dict[str, Any]]:
             "`no_imports_line`, `imports_id`, `missing_member` (a fence "
             "reads `X.y` that no dependency's fence declares), "
             "`split_ownership` (one per file), `two_successors`, "
-            "`undeclared_test_path`, and `no_module` (also refuses the cut: "
+            "`undeclared_test_path`, `unplaced` (a live B/A/S in no slice once "
+            "slices exist -- place_entries), and `no_module` (also refuses the cut: "
             "no work unit could carry it). `retired_mention` comes back in "
             "`cosmetic` only when `kinds` names it. A kind no longer "
             "computed comes back in `dropped` when named. "
@@ -1750,6 +1774,11 @@ _ROUTES: list[tuple[str, "re.Pattern[str]", str]] = [
         re.compile(rf"^/projects/{_P}/slices/(?P<slice>[A-Za-z0-9_-]+)/split$"),
         "split_slice",
     ),
+    (
+        "POST",
+        re.compile(rf"^/projects/{_P}/slices/(?P<slice>[A-Za-z0-9_-]+)/place$"),
+        "place_entries",
+    ),
     # Emitting, and watching it happen. A person triggers the POST; the GET is
     # how anyone -- a dashboard, an agent checking -- sees how far it got.
     ("POST", re.compile(rf"^/projects/{_P}/emit$"), "emit_tickets"),
@@ -2314,6 +2343,12 @@ def _handle(
                 store, project, params["slice"], body or {}, events, now_fn
             )
             return (200 if result["split"] else 409), JSON, json.dumps(result)
+
+        if name == "place_entries":
+            result = service.place_entries(
+                store, project, params["slice"], body or {}, events, now_fn
+            )
+            return (200 if result["placed"] else 409), JSON, json.dumps(result)
 
         if name == "emit_tickets":
             # Accepted, not completed: 358 paced writes is about six minutes,

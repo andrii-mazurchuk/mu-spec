@@ -84,6 +84,7 @@ from mu_spec.slice_gates import (
     slice_gates,
     t_path_gaps,
     undeclared_test_paths,
+    unplaced,
 )
 from mu_spec.slicing import candidates, score
 from mu_spec import body as bodies
@@ -286,7 +287,8 @@ def _compute_gate_report(graph: Graph, manifest: Manifest) -> dict[str, Any]:
         admission_gates(graph)
         + module_gates(manifest, graph)
         + no_module(manifest, graph)
-        + undeclared_test_paths(manifest, graph),
+        + undeclared_test_paths(manifest, graph)
+        + unplaced(manifest, graph),
         key=lambda f: (sort_key(f.id), f.kind),
     )
     slice_findings = slice_gates(manifest, graph)
@@ -3216,6 +3218,68 @@ def _work_unit(graph, manifest, projection, renamed, by_key, unit_of,
 
 
 # -- spec to code -----------------------------------------------------------
+
+
+def place_entries(
+    store: ProjectStore,
+    project: str,
+    slice_name: str,
+    body: dict,
+    events: Lifecycle | None = None,
+    now_fn: Callable[[], float] = time.time,
+) -> dict:
+    """Andrey 12-24: put live B/A/S entries that landed in NO slice into an
+    existing one. Membership is a set, so nothing is renumbered or
+    superseded. Never moves an owned entry -- that is split_slice -- and, like
+    a split, is gated on the prospective manifest before anything is written."""
+    raw = body.get("entries")
+    if not isinstance(raw, list) or not raw:
+        raise ServiceError("'entries' must be a non-empty list of identifiers to place")
+    ids = set(_parse_ids(raw, "entries"))
+    manifest = store.load_manifest(project)
+    if slice_name not in manifest.slices:
+        raise ServiceError(
+            f"unknown slice {slice_name!r}. Known: "
+            + (", ".join(sorted(manifest.slices)) or "none")
+        )
+    graph = store.load_graph(project)
+    for ident in sorted(ids, key=sort_key):
+        if ident.layer in (INTENT, TEST):
+            raise ServiceError(
+                f"{ident} takes no slice: intent sits above slicing, and a test "
+                "follows the slice of the spec it derives from"
+            )
+        if ident not in graph:
+            raise ServiceError(f"{ident} is not a live entry -- only a live entry is placed")
+        owner = manifest.slice_of(ident)
+        if owner is not None:
+            raise ServiceError(
+                f"{ident} is already in slice {owner!r} -- an entry belongs to exactly "
+                "one slice; moving an owned entry is split_slice, never a placement"
+            )
+
+    before = {(f.kind, f.slice) for f in slice_gates(manifest, graph)}
+    prospective = Manifest.from_json(manifest.to_json())
+    prospective.slices[slice_name].members |= ids
+    conflicts = [f for f in slice_gates(prospective, graph) if (f.kind, f.slice) not in before]
+    if conflicts:
+        return {
+            "project": project,
+            "slice": slice_name,
+            "placed": False,
+            "reason": "the placement would break the slice structure",
+            "slice_findings": [
+                {"kind": f.kind, "slice": f.slice, "detail": f.detail, "remedy": remedy(f.kind, f.detail)}
+                for f in conflicts
+            ],
+        }
+
+    store.place_in_slice(project, slice_name, ids)
+    refs = sorted((str(i) for i in ids), key=lambda x: sort_key(parse(x)))
+    if events is not None:
+        events.record(lc.SLICING, project, now_fn, refs=refs, slice=slice_name,
+                      note=body.get("note", ""))
+    return {"project": project, "slice": slice_name, "placed": True, "entries": refs}
 
 
 def split_slice(
