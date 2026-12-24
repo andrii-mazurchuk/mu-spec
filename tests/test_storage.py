@@ -561,3 +561,27 @@ def test_a_split_of_held_behaviour_takes_it_out_of_the_holding_file(tmp_path):
     assert sorted(ids) == ["B-01", "B-02"]
 
 
+def test_placing_into_a_slice_whose_members_are_still_held_writes_each_once(tmp_path):
+    """T3 review, 12-24: place_in_slice rewrote the slice's behaviour file
+    from ALL its members but took only the placed ids out of the holding file,
+    so a member still held there sat in both files and the graph refused to
+    load ("used twice") -- the dark B-43 failure split_slice already guards."""
+    from mu_spec.storage import HOLDING_FILE
+
+    store = ProjectStore(tmp_path)
+    store.create_project("m")
+    store.append("m", [Entry(id=parse("B-01"), title="member, still held"),
+                       Entry(id=parse("B-02"), title="unplaced")], slice_name=None)
+    manifest = store.load_manifest("m")
+    manifest.slices["leg"] = Slice(name="leg", members={parse("B-01")})
+    store.save_manifest("m", manifest)
+
+    store.place_in_slice("m", "leg", {parse("B-02")})
+
+    ids = [str(e.id) for e in store.load_graph("m").entries()]
+    assert sorted(ids) == ["B-01", "B-02"]
+    held = [str(e.id) for e in store._read_file(tmp_path / "m" / "behaviour" / HOLDING_FILE)] \
+        if (tmp_path / "m" / "behaviour" / HOLDING_FILE).exists() else []
+    assert held == []
+
+

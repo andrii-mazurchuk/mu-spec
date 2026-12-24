@@ -1148,10 +1148,14 @@ class ProjectStore:
         entries = {e.id: e for e in self.load_all(project)}
         for layer in {i.layer for i in ids} & set(LAYER_DIRS):
             if layer == BEHAVIOUR:
+                # Every member the slice file is about to hold leaves the
+                # holding file, not only the placed ids: a member still held
+                # there would sit in both (dark B-43, "used twice").
+                placed = manifest.slices[name].members
                 held = self._file_for(project, layer, None)
                 if held.exists():
                     _atomic_write(held, render_entries(
-                        [e for e in self._read_file(held) if e.id not in ids]
+                        [e for e in self._read_file(held) if e.id not in placed]
                     ), encoding="utf-8")
             path = self._file_for(project, layer, name)
             members = [entries[i] for i in manifest.slices[name].members
