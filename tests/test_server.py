@@ -1893,6 +1893,7 @@ def test_every_route_an_agent_could_call_is_declared(store, prompts):
         # own authority would be deciding the author had finished.
         "cut_units": None,
         "split_slice": "split_slice",
+        "place_entries": "place_entries",
         # Ratifying and rejecting are the human's decision. Deliberately not
         # offered as tools: a slicing session that could ratify its own
         # proposal would be the one thing its contract forbids.

@@ -1137,6 +1137,32 @@ class ProjectStore:
 
     # -- slices -------------------------------------------------------------
 
+    def place_in_slice(self, project: str, name: str, ids: set[Identifier]) -> None:
+        """Add unsliced entries to an existing slice. A behaviour waiting in the
+        holding file moves into the slice's file, so it is never held twice."""
+        manifest = self.load_manifest(project)
+        if name not in manifest.slices:
+            raise ValueError(f"unknown slice {name!r}")
+        manifest.slices[name].members |= ids
+        self.save_manifest(project, manifest)
+        entries = {e.id: e for e in self.load_all(project)}
+        for layer in {i.layer for i in ids} & set(LAYER_DIRS):
+            if layer == BEHAVIOUR:
+                # Every member the slice file is about to hold leaves the
+                # holding file, not only the placed ids: a member still held
+                # there would sit in both (dark B-43, "used twice").
+                placed = manifest.slices[name].members
+                held = self._file_for(project, layer, None)
+                if held.exists():
+                    _atomic_write(held, render_entries(
+                        [e for e in self._read_file(held) if e.id not in placed]
+                    ), encoding="utf-8")
+            path = self._file_for(project, layer, name)
+            members = [entries[i] for i in manifest.slices[name].members
+                       if i in entries and i.layer == layer]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write(path, render_entries(members), encoding="utf-8")
+
     def split_slice(
         self, project: str, source: str, target: str, moving: set[Identifier]
     ) -> None:
