@@ -1379,6 +1379,25 @@ def _submit_amendment(
                     f"unassigned. Name the slice: \"slice\": \"{owner}\""
                 )
 
+    # Andrey 12-25 (PU f33fc29c): who is writing. Reported, never refused --
+    # in T3 every write into another slice was a good-faith fix, and routing
+    # each through the owner would have cost more than the harm measured.
+    # The name is checked, because a misspelt writer reports a false move.
+    writing_slice = body.get("writing_slice")
+    if writing_slice is not None and (
+            not isinstance(writing_slice, str) or writing_slice not in manifest.slices):
+        raise ServiceError(
+            f"unknown writing_slice {writing_slice!r}: it names the slice of the "
+            "unit writing this amendment, and must be one of "
+            + (", ".join(sorted(manifest.slices)) or "none -- slicing is not ratified yet"))
+    cross_slice = [
+        {"id": str(e.id), "slice": slice_name,
+         "supersedes": str(e.supersedes) if e.supersedes is not None else None}
+        for e in staged
+        if writing_slice is not None and slice_name and e.id.layer != TEST
+        and slice_name != writing_slice
+    ]
+
     if slice_name and TEST in layers:
         raise ServiceError(
             "a test entry takes no slice. Its column is the column of the "
@@ -1632,6 +1651,10 @@ def _submit_amendment(
             slice=slice_name,
             actor=actor,
             layers=sorted({e.id.layer_name for e in staged}),
+            # Additive: older events and callers that never send it lack both.
+            **({"writing_slice": writing_slice,
+                "cross_slice": [c["id"] for c in cross_slice]}
+               if writing_slice is not None else {}),
         )
         if retired:
             # The layer a correction entered at is §9's whole diagnostic,
@@ -1704,6 +1727,9 @@ def _submit_amendment(
             {"kind": f.kind, "id": str(f.id), "detail": f.detail, "remedy": remedy(f.kind, f.detail)}
             for f in same_wave_edges(Graph(existing), manifest, after, after_manifest)
         ],
+        # Entries this wrote into a slice other than `writing_slice`: the
+        # owner never saw them, so the driver queues the owner's review.
+        **({"cross_slice": cross_slice} if writing_slice is not None else {}),
         **_gates_reply(report_before, _gate_report(after, after_manifest),
                        body.get("full") is True),
     }
@@ -4617,8 +4643,30 @@ def score_slicing(store: ProjectStore, project: str, body: dict) -> dict:
     return {"project": project, **result}
 
 
+def _cross_slice_writes(events: Lifecycle | None, project: str) -> dict:
+    """Writes into a slice by a unit of another one (PU f33fc29c). Counted
+    only where the amendment named its `writing_slice`; the rest are counted
+    as unattributed, so a zero is never read as "none happened"."""
+    rows = events.list(project=project, kind=lc.DERIVATION) if events is not None else []
+    pairs: dict[tuple, int] = {}
+    unattributed = 0
+    for event in rows:
+        writer = event.facts.get("writing_slice")
+        if writer is None:
+            unattributed += 1
+            continue
+        for _ in event.facts.get("cross_slice") or []:
+            key = (writer, event.facts.get("slice"))
+            pairs[key] = pairs.get(key, 0) + 1
+    by_pair = [{"from": w, "to": t, "entries": n}
+               for (w, t), n in sorted(pairs.items(), key=lambda kv: (-kv[1], kv[0]))]
+    return {"total": sum(pairs.values()), "by_pair": by_pair,
+            "unattributed_amendments": unattributed}
+
+
 def get_insights(
-    store: ProjectStore, inbox: Inbox, issues: IssueLog, project: str
+    store: ProjectStore, inbox: Inbox, issues: IssueLog, project: str,
+    events: Lifecycle | None = None,
 ) -> dict:
     """Everything measurable about how this project has gone.
 
@@ -4648,6 +4696,7 @@ def get_insights(
             "pairs": _issue_pairs(all_issues),
         },
         "waves": get_waves(store, project)["waves"],
+        "cross_slice_writes": _cross_slice_writes(events, project),
         "note": "inputs to a judgement, not a judgement. Nothing here blocks "
         "anything, and no gate ever fires on these numbers",
     }
