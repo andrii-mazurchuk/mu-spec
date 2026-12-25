@@ -1496,11 +1496,17 @@ def _submit_amendment(
     # defect rather than blast radius. Stranding something is the privilege
     # of the amendment doing the superseding.
     retired = {str(e.supersedes) for e in staged if e.supersedes is not None}
+    # PU 46f82244: an importer may cite an OLDER label of what this retires
+    # (S-640 -> ... -> S-779); its reason then names that label, not the
+    # retired id, but the successor it names is one this amendment creates.
+    successors = {str(e.id) for e in staged if e.supersedes is not None}
     stale, blocking = [], []
     for finding in new_orphans:
         reasons = finding.detail.split("; ")
         if reasons and all(
-            any(f"{r} is superseded by" in reason for r in retired) for reason in reasons
+            any(f"{r} is superseded by" in reason for r in retired)
+            or any(f"is superseded by {s} " in reason + " " for s in successors)
+            for reason in reasons
         ):
             stale.append(finding)
         else:
