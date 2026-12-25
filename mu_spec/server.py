@@ -373,7 +373,11 @@ def _tools() -> list[dict[str, Any]]:
             "nothing; commit it with `{draft}` (~1 h; 409 used, 410 expired). "
             "**Close**: on the LAST amendment of a fix send `closes_issue: "
             "true` (the cited issue) or a list (the cited one and open issues "
-            "on entries this supersedes). **Send an `idempotency_key`** on "
+            "on entries this supersedes). **Writer**: a driver writing for a "
+            "slice's unit sends `writing_slice` (an existing slice); entries "
+            "this lands in another slice are listed in `cross_slice` and "
+            "counted in insights -- reported, never refused. "
+            "**Send an `idempotency_key`** on "
             "any write you might retry: a timed-out write can still land; the "
             "same key returns the original answer (`replayed: true`), a "
             "different body under it is a 409.",
@@ -382,6 +386,7 @@ def _tools() -> list[dict[str, Any]]:
             {
                 "project": s,
                 "slice": s,
+                "writing_slice": s,
                 "in_response_to": s,
                 "entries": {"type": "array", "items": {"type": "object"}},
                 "dry_run": {"type": "boolean"},
@@ -638,6 +643,9 @@ def _tools() -> list[dict[str, Any]]:
             "reads as a pipeline diagnostic -- clustered at intent means the "
             "interview was shallow. Issue pairs measure co-change, but are "
             "endogenous: that history was produced under one particular cut. "
+            "`cross_slice_writes` counts entries a unit wrote into another "
+            "slice (only amendments that sent `writing_slice`; the rest are "
+            "`unattributed_amendments`). "
             "Inputs to a judgement, never a judgement.",
             "GET",
             "/projects/{project}/insights",
@@ -2259,7 +2267,7 @@ def _handle(
             return (
                 200,
                 JSON,
-                json.dumps(service.get_insights(store, inbox, issues, project)),
+                json.dumps(service.get_insights(store, inbox, issues, project, events)),
             )
 
         if name == "events":
