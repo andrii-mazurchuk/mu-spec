@@ -4,7 +4,7 @@ import { GenerationLine, Panel } from "@/components/ui/spec"
 import { Block, Prose, FlowDiagram, RuleTable, Illustration } from "@/components/ui/spec-blocks"
 import { StateBlock } from "@/components/ui/state-block"
 import { Visual, type Part } from "@/components/ui/visual"
-import { LeadQuestion, NoVisualNote, PartPanel, QuestionSection, SliceFacts, TopicLinks } from "@/components/ui/topic"
+import { Glossary, LeadQuestion, NoVisualNote, PartPanel, QuestionSection, SliceFacts, TopicLinks, termsIn } from "@/components/ui/topic"
 import { useView } from "@/lib/view-store"
 import { backlinksOf, type TopicBody, type View } from "@/lib/view"
 import { HREF, NOTHING, OVERVIEW, TOPICS_AT, loadNote } from "./main"
@@ -60,11 +60,14 @@ export function TopicView({ id }: { id?: string }) {
 function Ladder({ v, id, body, stale }: { v: View; id: string; body: TopicBody; stale?: string }) {
   const [part, setPart] = useState<{ i: number; p: Part } | null>(null)
   const topicTitle = (t: string) => v.topics.find(x => x.id === t)?.title
+  // the project's words this page uses, so a newcomer has their meaning before the first section (12-26 comprehension test)
+  const words = termsIn(v.glossary?.terms ?? [], [body.lead.question, body.lead.answer, ...body.sections.flatMap(s => [s.question, s.caption ?? "", s.details ?? ""])].join(" \n "))
   return (
     <div className="flex flex-col gap-8">
       <div className="flex flex-col gap-2">
         {stale && body.sections.every(s => !s.stale) && <StateBlock state="stale" message={stale} />}
         <LeadQuestion {...body.lead} citeHref={HREF.cite} />
+        {words.length > 0 && <div className="rounded-lg border p-3"><Glossary title="Words on this page" terms={words} citeHref={HREF.cite} /></div>}
       </div>
       {body.sections.map((s, i) => (
         <QuestionSection key={i} id={`q${i + 1}`} block={i === 0 ? "question" : undefined} question={s.question} cites={s.cites} citeHref={HREF.cite} caption={s.caption} details={s.details}

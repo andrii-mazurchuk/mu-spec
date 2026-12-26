@@ -19,6 +19,8 @@ export type Change = { slice: string; text: string; scope: string; cites: string
 export type Generation = { n: number; at: string; note: string; read?: string; changes: Change[] }
 export type Behaviour = { id: string; says: string; slice?: string; tests: number | null }
 export type Status = { sound: boolean; complete: boolean; clean: boolean; findings: number; split: number; cosmetic: number; other: string; unserved: number; unassignedTests: number; waiting: number; staleSubpages: number }
+/** The project's own words, in the order the story meets them (overview slot `glossary`, 12-26). */
+export type Term = { term: string; means: string; cites: string[] }
 export type IntentText = { headline: string; body: string[]; cites: string[]; from: string }
 /** v3.1: every slice is a topic (kind "slice", id = the slice's name); custom topics sit under a slice or project-wide. */
 export type Topic = { id: string; title: string; illustration: boolean; line: string; touches: string[]; stale?: string; kind?: "slice" | "custom" | "generated"; slice?: string | null; question?: string }
@@ -47,6 +49,7 @@ export type View = {
   intentEntries: [string, string][]
   intent: IntentText | null
   intentStale?: string
+  glossary: { terms: Term[]; stale?: string } | null
   slices: Slice[]
   generations: Generation[]
   unread: Generation[]
@@ -80,6 +83,7 @@ export type COverview = {
   intent_entries: { id: string; title: string }[]
   slices: { name: string; entries: number; layers: { B: number; A: number; S: number }; reached: string | null; tests: number; line: string | null; explained: { data_flow: boolean; info_flow: boolean; gates: boolean } | null; stale: CStale[]; page?: "topic" | "legacy" | null }[]
   intent: { headline: string; body: string[]; cites: string[]; stale: CStale[] } | null
+  glossary?: { terms: Term[]; stale: CStale[] } | null
   topics: { id: string; title: string; line: string; illustration: boolean; touches: string[]; stale: CStale[]; page?: string; kind?: "slice" | "custom" | "generated"; slice?: string | null; question?: string }[]
   generation: { n: number; at: number; covered: string[]; topics_covered?: string[]; complete?: boolean } | null
   /** v3: the open run, while one is: generation n, k of m pages written */
@@ -188,6 +192,7 @@ export function adapt(project: string, o: COverview, pages: Record<string, CSlot
     intentEntries: o.intent_entries.map(e => [e.id, e.title]),
     intent: o.intent && { headline: o.intent.headline, body: o.intent.body, cites: o.intent.cites, from: `${o.layers.I ?? 0} intent and ${o.layers.B ?? 0} behaviour entries` },
     intentStale: o.intent ? staleReason(o.intent.stale) : undefined,
+    glossary: o.glossary ? { terms: o.glossary.terms, stale: staleReason(o.glossary.stale ?? []) } : null,
     slices,
     generations,
     unread: generations.filter(g => !g.read && g.changes.length),

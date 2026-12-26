@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { termsIn } from "../components/ui/topic"
 import { adapt, backlinksOf, diffSlice, framed, plural, runLine, scope, type COverview, type CGeneration } from "./view"
 
 const T = new Date(2026, 10, 24, 7, 40).getTime() / 1000
@@ -98,4 +99,10 @@ test("v4: a slice slot in the topic shape becomes its topic page; section stale 
   expect(v.sliceDetail["run-record"].responsibility).toEqual(["Old."])
   expect(v.topicPages["run-record"]).toBeUndefined()
   expect(backlinksOf(v.topicPages, "swarm-algorithms")[0].from).toBe("t1")
+})
+
+test("glossary: a page lists the terms its text uses, whole words in any case, in glossary order", () => {
+  const terms = [{ term: "leader", means: "", cites: [] }, { term: "admission window", means: "", cites: [] }, { term: "run", means: "", cites: [] }]
+  expect(termsIn(terms, "The Admission Window decides; the leader leads.").map(t => t.term)).toEqual(["leader", "admission window"])
+  expect(termsIn(terms, "a rerun is not a running start")).toEqual([])
 })

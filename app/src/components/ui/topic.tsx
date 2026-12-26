@@ -96,3 +96,24 @@ export function SliceFacts({ entries, reached, tests }: { entries: number; reach
 
 /** C15: the one section in five allowed without a visual says why, in the reader's words. */
 export const NoVisualNote = ({ reason }: { reason: string }) => <p data-block="novisual" className="m-0 text-sm text-muted-foreground">no visual: "{reason}"</p>
+
+/** The project's own words: each term with what it means here (overview: all of them; a topic page: the ones it uses). */
+export function Glossary({ terms, citeHref, title }: { terms: { term: string; means: string; cites: string[] }[]; citeHref: Href; title?: string }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {title && <h2 className="m-0 text-sm font-semibold">{title}</h2>}
+      <dl className="m-0 grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+        {terms.map(t => <div key={t.term} className="contents">
+          <dt className="font-semibold break-words">{t.term}</dt>
+          <dd className="m-0 max-w-[760px]">{t.means} {t.cites.length > 0 && <span className="text-xs text-muted-foreground">({t.cites.map((id, i) => <span key={id}>{i > 0 && " · "}<a href={citeHref(id)} className="font-mono">{id}</a></span>)})</span>}</dd>
+        </div>)}
+      </dl>
+    </div>
+  )
+}
+
+/** The glossary terms a page's own text uses (whole word, any case), in glossary order. */
+export const termsIn = <T extends { term: string }>(terms: T[], text: string) => {
+  const low = text.toLowerCase()
+  return terms.filter(t => { const w = t.term.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); return new RegExp(`(^|[^a-z0-9])${w}($|[^a-z0-9])`).test(low) })
+}

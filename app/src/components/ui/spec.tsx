@@ -85,7 +85,7 @@ function IntentPresentation({ text, citeHref, readHref, versionsHref, stale }: {
     <div className="flex flex-col gap-2">
       {stale && <p className="m-0"><StaleMark reason={stale} /> {stale}</p>}
       <h3 className="m-0 text-lg font-semibold text-balance">{text.headline}</h3>
-      {text.body.map((p, i) => <p key={i} className="m-0">{p}</p>)}
+      {text.body.map((p, i) => <p key={i} className="m-0 max-w-[760px]">{p}</p>)}
       <p className="m-0"><span className="text-xs text-muted-foreground">cites </span><Cites ids={text.cites} href={citeHref} /></p>
       <p className="m-0 text-xs"><a href={readHref}>The intent layer word for word, in Read →</a>{versionsHref && <> · <a href={versionsHref}>compare with the previous version</a></>}</p>
     </div>
