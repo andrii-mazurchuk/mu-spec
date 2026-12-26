@@ -924,9 +924,12 @@ def _tools() -> list[dict[str, Any]]:
             "changed since, or stale, a `topic:<id>` per topic whose cites "
             "moved. Sessions run elsewhere claim the items. While a run is "
             "open, asking again returns it (`replayed: true`). Refused when "
-            "the project has no intent entries. mu-spec writes no page itself.",
+            "the project has no intent entries. `full: true` plans EVERY page, "
+            "changed or not (e.g. after the page prompts changed). mu-spec writes "
+            "no page itself.",
             "POST", "/projects/{project}/view/requests",
-            {"project": s, "kind": {"type": "string", "enum": ["regenerate"]}},
+            {"project": s, "kind": {"type": "string", "enum": ["regenerate"]},
+             "full": {"type": "boolean"}},
             ("project", "kind"),
         ),
         tool(
@@ -1723,7 +1726,8 @@ def _actions() -> list[dict[str, Any]]:
             "path": "projects/{project}/view/requests",
             "input_schema": {
                 "type": "object",
-                "properties": {"kind": {"type": "string", "enum": ["regenerate"]}},
+                "properties": {"kind": {"type": "string", "enum": ["regenerate"]},
+                               "full": {"type": "boolean"}},
                 "required": ["kind"],
             },
         },

@@ -278,6 +278,26 @@ def test_the_intent_body_has_room_for_a_newcomer_story(store, prompts):
     assert status == 201, out
 
 
+def test_a_full_regenerate_plans_every_page_even_when_nothing_changed(store, prompts):
+    seed(store, prompts)
+    define(store, prompts)
+    run = regenerate(store, prompts)
+    claim(store, prompts, "slots")
+    submit(store, prompts, run["id"], "slots", {"intent": INTENT, "slice_index": INDEX})
+    while (it := claim(store, prompts, "page"))["item"]:
+        submit(store, prompts, run["id"], it["item"], {it["item"]: page(links=[])})
+    assert [i["id"] for i in regenerate(store, prompts)["items"]] == ["slots"]
+    status, out = call(store, prompts, "POST", "/projects/m/view/requests",
+                       {"kind": "regenerate", "full": True})
+    assert status in (200, 201), out
+    assert out.get("replayed") is True  # the slots-only run above is still open
+    claim(store, prompts, "slots")
+    submit(store, prompts, out["id"], "slots", {"intent": INTENT})
+    status, full = call(store, prompts, "POST", "/projects/m/view/requests",
+                        {"kind": "regenerate", "full": True})
+    assert [i["id"] for i in full["items"]] == ["slots", "slice:listings", "topic:search-index"]
+
+
 def test_no_glossary_reads_as_null(store, prompts):
     seed(store, prompts)
     _, ov = call(store, prompts, "GET", "/projects/m/view/overview")

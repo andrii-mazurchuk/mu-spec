@@ -202,6 +202,8 @@ link    = {target: <topic id>, why}
   - `topics: [{id, kind, title, question}]`: what the page may link to;
   - `visual_kinds: {page: [kind]}`: what the other pages already use.
 
+**Full regenerate** (12-26): `POST /view/requests {kind: "regenerate", full: true}` plans every slice and topic page, changed or not, e.g. after the page prompts changed.
+
 **Topic ids** (define_view_topic): an id is a link target, so a retired id is never reused, and a custom id never equals a slice name.
 
 ## 4. Reading authored slots

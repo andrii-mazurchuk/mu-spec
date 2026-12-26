@@ -396,7 +396,7 @@ def _changed_since(events, project: str, since: int) -> set:
     return out
 
 
-def _plan(store: ProjectStore, project: str, events) -> tuple[list[dict], int]:
+def _plan(store: ProjectStore, project: str, events, full: bool = False) -> tuple[list[dict], int]:
     """The work a regenerate needs, computed from the graph (contract v3).
     `slots` always; a slice item per slice with entries that has no page,
     has entries changed since the last run, or whose page cites a retired
@@ -410,7 +410,8 @@ def _plan(store: ProjectStore, project: str, events) -> tuple[list[dict], int]:
     targets = _live_targets(store, project, graph, manifest)
 
     def outdated(page) -> bool:
-        return bool(_stale(graph, manifest, page["value"])
+        # `full` (a person's ask, e.g. after the page prompts changed): every page is due.
+        return full or bool(_stale(graph, manifest, page["value"])
                     or _removed_links(page["value"], targets))
 
     items = [{"id": "slots", "kind": "slots", "target": None}]
@@ -444,7 +445,7 @@ def regenerate(store: ProjectStore, project: str, body: dict, events,
         running = _open_run(store, project)
         if running:
             return {**_run_json(running), "replayed": True}
-        items, seq = _plan(store, project, events)
+        items, seq = _plan(store, project, events, full=body.get("full") is True)
         runs = _runs(store, project)
         n = max((r["n"] for r in runs.values()), default=0) + 1
         record = {"id": f"vr-{n}", "kind": "regenerate", "n": n, "at": now_fn(),
