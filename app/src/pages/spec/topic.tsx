@@ -4,7 +4,7 @@ import { GenerationLine, Panel } from "@/components/ui/spec"
 import { Block, Prose, FlowDiagram, RuleTable, Illustration } from "@/components/ui/spec-blocks"
 import { StateBlock } from "@/components/ui/state-block"
 import { Visual, type Part } from "@/components/ui/visual"
-import { Glossary, LeadQuestion, NoVisualNote, PartPanel, QuestionSection, SliceFacts, TopicLinks, termsIn } from "@/components/ui/topic"
+import { Glossary, LeadQuestion, NoVisualNote, PartPanel, QuestionSection, SliceFacts, TopicIntro, TopicLinks, coverageLine, termsIn } from "@/components/ui/topic"
 import { useView } from "@/lib/view-store"
 import { backlinksOf, type TopicBody, type View } from "@/lib/view"
 import { HREF, NOTHING, OVERVIEW, TOPICS_AT, loadNote } from "./main"
@@ -33,7 +33,7 @@ export function TopicView({ id }: { id?: string }) {
     return <PageFrame title="Topic" crumbs={[OVERVIEW, TOPICS_AT, { label: "Topic" }]} generation={generation} note={<StateBlock state="partial" message="The topic pages could not be read: mu-spec refused the pages read." onRetry={l.reload} />}><Panel title="Topic" block="explanation"><p className="m-0 text-muted-foreground">could not be read</p></Panel></PageFrame>
   if (!t && !meta && !loading)
     return <PageFrame title="No topic pages yet" crumbs={[OVERVIEW, TOPICS_AT, { label: "No topic pages yet" }]} generation={generation} note={<StateBlock state="empty" message="No topic pages yet." />}><Panel title="No topic pages yet" block="explanation"><p className="m-0">Every slice becomes a topic at its first generation, and custom topics are added on request; none exists yet.</p></Panel></PageFrame>
-  const kindLine = meta?.kind === "slice" ? <>slice topic{slice && <> · <SliceFacts entries={slice.entries} reached={slice.reached} tests={slice.tests} /></>}</>
+  const kindLine = meta?.kind === "slice" ? <>slice topic{slice && <> · <SliceFacts entries={slice.entries} reached={slice.reached} tests={slice.tests} /></>}{meta.coverage && <> · {coverageLine(meta.coverage)}</>}</>
     : meta?.kind === "custom" ? <>custom topic{parent ? <> under <a href={HREF.topic(parent.id)}>{parent.title}</a></> : " · project-wide"}</> : <>topic page</>
   const frame = l.review?.illustration ?? (l.status === "error" ? "failed" : undefined)
   return (
@@ -61,9 +61,12 @@ function Ladder({ v, id, body, stale }: { v: View; id: string; body: TopicBody; 
   const [part, setPart] = useState<{ i: number; p: Part } | null>(null)
   const topicTitle = (t: string) => v.topics.find(x => x.id === t)?.title
   // the project's words this page uses, so a newcomer has their meaning before the first section (12-26 comprehension test)
-  const words = termsIn(v.glossary?.terms ?? [], [body.lead.question, body.lead.answer, ...body.sections.flatMap(s => [s.question, s.caption ?? "", s.details ?? ""])].join(" \n "))
+  const words = termsIn(v.glossary?.terms ?? [], [...(body.intro?.body ?? []), body.lead.question, body.lead.answer, ...body.sections.flatMap(s => [s.question, s.caption ?? "", s.details ?? ""])].join(" \n "))
   return (
     <div className="flex flex-col gap-8">
+      {body.intro && <TopicIntro body={body.intro.body} cites={body.intro.cites} citeHref={HREF.cite}
+        visual={body.intro.visual && <Visual spec={body.intro.visual} onPart={p => setPart({ i: -1, p })} />} />}
+      {part?.i === -1 && <PartPanel part={part.p} citeHref={HREF.cite} />}
       <div className="flex flex-col gap-2">
         {stale && body.sections.every(s => !s.stale) && <StateBlock state="stale" message={stale} />}
         <LeadQuestion {...body.lead} citeHref={HREF.cite} />

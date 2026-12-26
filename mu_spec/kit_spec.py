@@ -202,8 +202,8 @@ def _scene(k: _K, w: str, s: dict):
     taken: dict = {}
     for i, b in enumerate(blocks):
         bw = f"{w}.blocks[{i}]"
-        k.obj(bw, b, ("id", "label", "x", "y", "shape", "size", "hue", "note", "entries"),
-              ("on", "state", "href", "hidden"))
+        k.obj(bw, b, ("id", "label", "x", "y", "hue", "note", "entries"),
+              ("on", "state", "href", "hidden", "shape", "size"))  # shape box, size m by default
         k.text(f"{bw}.label", b["label"], 18)
         cell(bw, b["x"], b["y"])
         if "on" in b:
@@ -215,9 +215,9 @@ def _scene(k: _K, w: str, s: dict):
         if (b["x"], b["y"]) in taken:
             k.fail(bw, f"one block per cell ({taken[(b['x'], b['y'])]!r} is there)")
         taken[(b["x"], b["y"])] = b.get("id")
-        if b["shape"] not in ("box", "slab", "stack"):
+        if b.get("shape", "box") not in ("box", "slab", "stack"):
             k.fail(f"{bw}.shape", "shape is 'box', 'slab' or 'stack'")
-        if b["size"] not in ("s", "m", "l"):
+        if b.get("size", "m") not in ("s", "m", "l"):
             k.fail(f"{bw}.size", "size is 's', 'm' or 'l'")
         k.hue(f"{bw}.hue", b["hue"])
         k.text(f"{bw}.note", b["note"], 200)
@@ -238,7 +238,7 @@ def _scene(k: _K, w: str, s: dict):
             if ln[end] not in block_ids:
                 k.fail(f"{lw}.{end}", f"no block {ln[end]!r}")
         if "label" in ln:
-            k.text(f"{lw}.label", ln["label"], 14)
+            k.text(f"{lw}.label", ln["label"], 24)  # hard cap 24, keep <= 14 by advice
         if "note" in ln:
             k.text(f"{lw}.note", ln["note"], 200)
         k.entries(f"{lw}.entries", ln.get("entries"), required=False)

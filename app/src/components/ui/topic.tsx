@@ -117,3 +117,18 @@ export const termsIn = <T extends { term: string }>(terms: T[], text: string) =>
   const low = text.toLowerCase()
   return terms.filter(t => { const w = t.term.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); return new RegExp(`(^|[^a-z0-9])${w}($|[^a-z0-9])`).test(low) })
 }
+
+/** v5 header: a few paragraphs that set up the problem, then its visual (typically a scene), before the lead question. */
+export function TopicIntro({ body, visual, cites, citeHref }: { body: string[]; visual?: ReactNode; cites: string[]; citeHref: Href }) {
+  return (
+    <section data-block="intro" className="flex flex-col gap-3">
+      {body.map((p, i) => <p key={i} className="m-0 max-w-[760px]">{p}</p>)}
+      {visual}
+      <Cites ids={cites} href={citeHref} />
+    </section>
+  )
+}
+
+/** v5 coverage, one quiet line: how much of its slice the page explains (report only). */
+export const coverageLine = (c: { behaviour: { cited: number; total: number }; architecture: { cited: number; total: number } }) =>
+  `explains ${c.behaviour.cited} of ${c.behaviour.total} behaviours · ${c.architecture.cited} of ${c.architecture.total} architecture entries`
