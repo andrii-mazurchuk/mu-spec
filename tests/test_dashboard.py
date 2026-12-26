@@ -103,8 +103,10 @@ def test_page_is_self_contained():
     assert "<link" not in text.lower()
     assert not re.search(r'<script[^>]+\bsrc=', text, re.I)
     assert not re.search(r'https?://(?!www\.w3\.org)', text)
-    # url() may only carry inlined data, never a file next to the page.
-    assert not re.search(r'url\((?!["\']?data:)', text)
+    # url() may only carry inlined data, never a file next to the page. A
+    # same-document fragment (url(#marker), the vendored kit's SVG arrowheads
+    # drawn inside the v4 visual's frame) names no file.
+    assert not re.search(r'url\((?!["\']?(?:data:|#))', text)
 
 
 def test_every_fetch_is_relative():
@@ -169,13 +171,16 @@ def test_stored_text_never_becomes_markup():
         assert sink not in src, f"app/src uses {sink}"
     # The one designed exception (docs/SPEC_VIEW_CONTRACT.md tier 3): a topic's
     # illustration runs as srcdoc inside a sandboxed frame that never gets the
-    # page's origin. Only the illustration block may carry it.
-    allowed = {"spec-blocks.tsx", "view.ts", "topic.tsx"}
+    # page's origin. Only the illustration block, and the v4 visual's frame
+    # (visual.tsx, its srcdoc through view.ts framed()), may carry it.
+    allowed = {"spec-blocks.tsx", "view.ts", "topic.tsx", "visual.tsx"}
     for p in SRC.rglob("*.ts*"):
         if "srcdoc" in p.read_text(encoding="utf-8").lower() and not p.name.endswith(".test.ts"):
             assert p.name in allowed, f"{p.name} uses srcdoc"
-    frames = re.findall(r"<iframe[^>]*>", (SRC / "components/ui/spec-blocks.tsx").read_text(encoding="utf-8"))
-    assert frames and all('sandbox="allow-scripts"' in f for f in frames), frames
+    for f in ("spec-blocks.tsx", "visual.tsx"):
+        frames = re.findall(r"<iframe[^>]*>", (SRC / "components/ui" / f).read_text(encoding="utf-8"))
+        assert frames and all('sandbox="allow-scripts"' in fr for fr in frames), (f, frames)
+    assert "framed(" in (SRC / "components/ui/visual.tsx").read_text(encoding="utf-8"), "visual.tsx srcdoc skips the frame CSP"
     # BUILT: no inline handler interpolated from data either.
     assert not re.search(r'onclick="', page(), re.I)
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { adapt, diffSlice, framed, plural, runLine, scope, type COverview, type CGeneration } from "./view"
+import { adapt, backlinksOf, diffSlice, framed, plural, runLine, scope, type COverview, type CGeneration } from "./view"
 
 const T = new Date(2026, 10, 24, 7, 40).getTime() / 1000
 const overview: COverview = {
@@ -79,4 +79,23 @@ test("an open run never calls a slots item a page", () => {
 
 test("a run that wrote no pages says it covered the overview only", () => {
   expect(adapt("dark", { ...overview, generation: { ...overview.generation!, covered: [], topics_covered: [] } }, {}, [], null).generated?.covered).toBe("the overview only")
+})
+
+test("v4: a slice slot in the topic shape becomes its topic page; section stale and backlinks come from mu-spec", () => {
+  const page = { lead: { question: "Why?", answer: "Because.", cites: ["B-1"] }, sections: [
+    { question: "How?", caption: "So.", cites: ["B-2"], details: "", visual: { mode: "diagram", title: "A map" } },
+    { question: "Which?", caption: "These.", cites: ["S-4"], details: "", noVisual: { reason: "two numbers" } }], links: [{ target: "gone", why: "was related" }] }
+  const legacy = { responsibility: { body: ["Old."], cites: ["B-9"] }, rules: [] }
+  const v = adapt("p", overview, {
+    "slice:swarm-algorithms": { n: 2, value: page, stale: [], section_stale: [[{ cite: "B-2", now: "B-3", area: "swarm-algorithms" }], []], removed_links: ["gone"], backlinks: [{ from: "t1", why: null }] },
+    "slice:run-record": { n: 2, value: legacy, stale: [] },
+  }, [], null)
+  const t = v.topicPages["swarm-algorithms"]
+  expect(t.v4!.sections[0].stale).toContain("B-2")
+  expect(t.v4!.sections[1].stale).toBeUndefined()
+  expect(t.v4!.sections[1].noVisual).toBe("two numbers")
+  expect(t.v4!.removed).toEqual(["gone"])
+  expect(v.sliceDetail["run-record"].responsibility).toEqual(["Old."])
+  expect(v.topicPages["run-record"]).toBeUndefined()
+  expect(backlinksOf(v.topicPages, "swarm-algorithms")[0].from).toBe("t1")
 })
