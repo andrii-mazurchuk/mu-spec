@@ -1,4 +1,4 @@
-// COPY of projects/topic-pages/prototype/sim-test/kit/kit.js (sha256 2889a62d02d8), verbatim, so the app builds alone.
+// COPY of projects/topic-pages/prototype/sim-test/kit/kit.js (sha256 21c7bacafc53), verbatim, so the app builds alone.
 // Never edit it here: change the prototype kit, run it through prototype/sim-test/run.ts, then re-copy.
 // Topic-page kit v1.2. An agent writes ONE JSON spec (KIT.md); this file draws it as a static or dynamic diagram
 // ("mode": "diagram"), a sequence diagram ("mode": "sequence") or runs it as a live simulation ("mode": "sim"), checks it,
@@ -486,6 +486,14 @@
     // ---- drawing, explanations and playing
     let cur, els, timers = [], pinned = null, view = { x: 0, y: 0, z: 1 }
     const tip = root.querySelector(".tip"), mainEl = root.querySelector(".main")
+    // a short static frame (160-220 px) cannot hold a tip: while one is open the frame asks the page for the height it
+    // needs (up to 440) and gives it back when the tip closes; the tip never runs past the frame's edge
+    let frameH = 440, grownBy = 0
+    const fitTip = () => {
+      const need = Math.min(440, Math.ceil(tip.getBoundingClientRect().bottom + 10))
+      if (need > frameH && need !== frameH + grownBy) { grownBy = need - frameH; tell({ type: "size", height: need }) }
+    }
+    const shrinkTip = () => { if (grownBy) { grownBy = 0; tell({ type: "size", height: frameH }) } }
     if ([...nodes, ...edges].some(o => o.note || o.entries)) root.querySelector(".hint").hidden = false
     function showTip(o, r, pin) {
       tip.innerHTML = `<b>${esc(o.title)}</b>${o.note ? `<p>${esc(o.note)}</p>` : ""}${o.entries && o.entries.length ? `<div class="ent">${o.entries.map(x => `<span>${esc(x)}</span>`).join("")}</div>` : ""}`
@@ -493,7 +501,8 @@
       // SVG elements have no offsetLeft: measure the stage against the panel the tip lives in
       const sb = stage.getBoundingClientRect(), mb = mainEl.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight
       const scr = q => ({ x: sb.left - mb.left + 1 + (q.x - view.x) * view.z, y: sb.top - mb.top + 1 + (q.y - view.y) * view.z, w: q.w * view.z, h: q.h * view.z })
-      const me = scr(r), lo = { x: sb.left - mb.left, y: sb.top - mb.top }, hi = { x: lo.x + sb.width - w, y: lo.y + sb.height - h }
+      // the tip may use the whole frame height the page can give (440), not only the stage's
+      const me = scr(r), lo = { x: sb.left - mb.left, y: sb.top - mb.top }, hi = { x: lo.x + sb.width - w, y: Math.max(lo.y + sb.height, 440 - 20 - (mb.top - 0)) - h }
       const others = [...Object.values(L.box), ...Object.values(L.labels)].filter(q => q !== r).map(scr)
       const clamp = (v, a, b) => Math.max(a, Math.min(Math.max(a, b), v)), area = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
       let best = null
@@ -503,9 +512,10 @@
         if (!best || cost < best.cost) best = { ...c, cost }
       }
       tip.style.left = best.x + "px"; tip.style.top = best.y + "px"
+      if (STATIC) fitTip()
       if (pin !== undefined) pinned = pin ? o : null
     }
-    const hideTip = force => { if (force || !pinned) { tip.hidden = true; pinned = null } }
+    const hideTip = force => { if (force || !pinned) { tip.hidden = true; pinned = null; shrinkTip() } }
     function explainable(el, o, r) {
       if (!o.note && !(o.entries && o.entries.length)) return
       el.classList.add("part"); el.setAttribute("tabindex", "0"); el.setAttribute("role", "button")
@@ -545,7 +555,7 @@
       const z = Math.min(1, SW / bw, H / bh), vw = SW / z, h = Math.max(110, Math.min(H, Math.ceil(bh * z))), vh = h / z
       view = { x: b.x - pad - (vw - bw) / 2, y: b.y - pad - (vh - bh) / 2, z }
       stage.setAttribute("width", SW); stage.setAttribute("height", h); stage.setAttribute("viewBox", `${view.x} ${view.y} ${vw} ${vh}`)
-      root.style.height = h + 50 + "px"; tell({ type: "size", height: h + 50 })
+      root.style.height = h + 50 + "px"; frameH = h + 50; grownBy || tell({ type: "size", height: frameH })
     }
     function draw() {
       stage.replaceChildren(); hideTip(true); root.querySelector(".axes").textContent = L.axes
