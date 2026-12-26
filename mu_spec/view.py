@@ -286,6 +286,7 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
         })
 
     intent = slots.get("intent", {}).get("value")
+    glossary = slots.get("glossary", {}).get("value")
     # Every slice with entries is a topic (its page), then the custom topics.
     topics = []
     for s in slices:
@@ -340,6 +341,8 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
                            for e in graph.entries() if e.id.layer == INTENT],
         "slices": slices,
         "intent": None if intent is None else {**intent, "stale": _stale(graph, manifest, intent)},
+        "glossary": None if glossary is None else {"terms": glossary,
+                                                   "stale": _stale(graph, manifest, glossary)},
         "topics": topics,
         "generation": None if not gens else {k: gens[-1][k] for k in
                                              ("n", "at", "covered", "topics_covered", "complete")},
@@ -523,7 +526,7 @@ def scope(store: ProjectStore, project: str, run_id: str, item_id: str, events) 
     if item["kind"] == "slots":
         ids = [e.id for e in graph.entries() if e.id.layer in (INTENT, BEHAVIOUR)]
         page = {k: (slots.get(k) or {}).get("value")
-                for k in ("intent", "slice_index")}
+                for k in ("intent", "slice_index", "glossary")}
         in_scope = None  # project-wide: the change lines need every area
         extra = {"slices": list(manifest.slices),
                  "first": not previous}
@@ -561,6 +564,7 @@ def scope(store: ProjectStore, project: str, run_id: str, item_id: str, events) 
                    for t in _topic_defs(store, project).values()]
         extra["topics"] = [t for t in topics if f"{'slice' if t['kind'] == 'slice' else 'topic'}:"
                            f"{t['id']}" != item_id]
+        extra["glossary"] = (slots.get("glossary") or {}).get("value") or []
         extra["visual_kinds"] = {
             _page_id(n): k for n, s in slots.items()
             if n != item_id and _page_id(n) and (k := _visual_kinds(s["value"]))}
@@ -584,7 +588,9 @@ def scope(store: ProjectStore, project: str, run_id: str, item_id: str, events) 
 
 # -- 3. authored slots -----------------------------------------------------------
 
-CAPS = {"headline": 120, "intent_body": 1200, "change": 160, "changes": 1400,
+# intent_body 1200 -> 2400 (Andrey 12-26): room for a newcomer's story of the product.
+CAPS = {"headline": 120, "intent_body": 2400, "change": 160, "changes": 1400,
+        "term": 40, "means": 240, "terms": 16, "glossary": 3200,
         "line": 240, "responsibility": 1600, "diagram": 400, "gates": 600, "rules": 2400,
         "topic_title": 80, "topic_line": 160, "blocks": 4000, "block_title": 80,
         "controls": 200, "srcdoc": 60000}
@@ -693,6 +699,23 @@ def _check_slot(chk: _Check, name: str, value: Any, topic_ids: set[str], first: 
             chk.cites(f"{w}[{i}].cites", line["cites"])
         if total > CAPS["changes"]:
             chk.fail(w, f"{total} chars, over the cap of {CAPS['changes']}")
+    elif name == "glossary":
+        # The project's core terms in plain words (Andrey 12-26), so every page can use
+        # them the same way and a newcomer has one place to learn them.
+        if not isinstance(value, list) or not 1 <= len(value) <= CAPS["terms"]:
+            chk.fail(w, f"must be a list of 1-{CAPS['terms']} terms")
+        seen, total = set(), 0
+        for i, t in enumerate(value):
+            chk.fields(f"{w}[{i}]", t, ("term", "means", "cites"))
+            total += chk.text(f"{w}[{i}].term", t["term"], CAPS["term"])
+            total += chk.text(f"{w}[{i}].means", t["means"], CAPS["means"])
+            chk.cites(f"{w}[{i}].cites", t["cites"])
+            key = t["term"].strip().lower()
+            if key in seen:
+                chk.fail(f"{w}[{i}].term", f"{t['term']!r} is defined twice")
+            seen.add(key)
+        if total > CAPS["glossary"]:
+            chk.fail(w, f"{total} chars, over the cap of {CAPS['glossary']}")
     elif name == "slice_index":
         chk.fields(w, value, ("order", "lines"))
         if not isinstance(value["order"], list) or not isinstance(value["lines"], dict):
@@ -928,7 +951,7 @@ def _visual_kinds(value: Any) -> list[str] | None:
 
 # The slots session no longer names topics (Andrey 12-23: custom topics only
 # on request). A `topics` slot stored before that still serves.
-SLOTS_ITEM_MAY_WRITE = ("intent", "changes", "slice_index")
+SLOTS_ITEM_MAY_WRITE = ("intent", "changes", "slice_index", "glossary")
 
 
 def submit_generation(store: ProjectStore, project: str, body: dict,

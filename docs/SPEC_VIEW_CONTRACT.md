@@ -93,7 +93,7 @@ ONE call for the whole Overview, because of the node proxy's per-call limit.
 - No slices means no slice topics: only the overview is filled.
 
 ## 3. Authored slots: `POST /view/generations {run, item, slots}`
-- A `slots` item may write only intent, changes and slice_index (not `topics`, since v3.1). A slice or topic item may write only its own `slice:<name>` / `topic:<id>` slot.
+- A `slots` item may write only intent, changes, slice_index and glossary (not `topics`, since v3.1). A slice or topic item may write only its own `slice:<name>` / `topic:<id>` slot.
 - Naming a topic with no page adds a `topic:<id>` item to the run.
 - The item closes, and the run completes when every item is done.
 - A generation = a run. Its submissions are grouped under `n`.
@@ -103,7 +103,8 @@ ONE call for the whole Overview, because of the node proxy's per-call limit.
 
 | slot | shape | caps (chars) |
 |---|---|---|
-| `intent` | `{headline, body: [para], cites}` | headline 120; body total 1200 |
+| `intent` | `{headline, body: [para], cites}` | headline 120; body total 2400 (was 1200; 12-26, room for a newcomer story) |
+| `glossary` | `[{term, means, cites}]`: the project's core terms in plain words (12-26) | term 40, means 240; 1-16 terms; 3200 total; a term defined twice (any case) is refused |
 | `changes` | `[{area, text, cites}]` | text 160 each; 1400 total. Absent on the first generation |
 | `slice_index` | `{order: [slice], lines: {slice: {text, cites}}}` | text 240 each |
 | `slice:{name}` | `{responsibility: {body: [para], cites}, data_flow?, info_flow?, gates?: [rule], rules: [rule]}` | responsibility 1600, each diagram 400, gates 600, rules 2400 |
@@ -196,7 +197,8 @@ link    = {target: <topic id>, why}
   - `slices[]` and `topics[]` add `shape` (3, 4, or null when not generated);
   - `topics[]` adds `question` (the lead question), `backlinks` (count of distinct linking pages) and `removed_links`;
   - `status.same_visual_kinds` lists groups of pages whose sections use the same sequence of visual kinds (C17). Reported, never refused.
-- `scope` (from a page claim) adds:
+- `GET /view/overview` also carries `glossary: {terms, stale} | null`.
+- `scope` (from a page claim) adds `glossary` (the stored terms, so every page uses them the same way), and:
   - `topics: [{id, kind, title, question}]`: what the page may link to;
   - `visual_kinds: {page: [kind]}`: what the other pages already use.
 

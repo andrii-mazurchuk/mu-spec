@@ -224,3 +224,61 @@ def test_two_pages_with_the_same_visual_kinds_are_reported_never_refused(store, 
     assert status == 201
     _, ov = call(store, prompts, "GET", "/projects/m/view/overview")
     assert ov["status"]["same_visual_kinds"] == [["listings", "search-index"]]
+
+
+# -- the glossary (Andrey 12-26: pages a newcomer can understand) ------------------
+
+GLOSSARY = [{"term": "slice", "means": "One area of the product, like search, that owns its part of the spec.",
+             "cites": ["B-01"]},
+            {"term": "work unit", "means": "One piece of work small enough to become one issue.",
+             "cites": ["S-01"]}]
+
+
+def test_the_slots_item_writes_a_glossary_and_pages_see_it(store, prompts):
+    seed(store, prompts)
+    define(store, prompts)
+    run = regenerate(store, prompts)
+    claim(store, prompts, "slots")
+    status, out = submit(store, prompts, run["id"], "slots",
+                         {"intent": INTENT, "slice_index": INDEX, "glossary": GLOSSARY})
+    assert status == 201, out
+    _, ov = call(store, prompts, "GET", "/projects/m/view/overview")
+    assert [g["term"] for g in ov["glossary"]["terms"]] == ["slice", "work unit"]
+    assert ov["glossary"]["stale"] == []
+    it = claim(store, prompts, "page")
+    assert [g["term"] for g in it["scope"]["glossary"]] == ["slice", "work unit"]
+
+
+def glossary_refused(store, prompts, value, needle):
+    seed(store, prompts)
+    run = regenerate(store, prompts)
+    claim(store, prompts, "slots")
+    status, out = submit(store, prompts, run["id"], "slots", {"intent": INTENT, "glossary": value})
+    assert status == 400 and needle in out["error"], out
+
+
+def test_glossary_terms_are_unique(store, prompts):
+    glossary_refused(store, prompts, GLOSSARY + [{**GLOSSARY[0], "term": "Slice"}], "twice")
+
+
+def test_glossary_means_cap(store, prompts):
+    glossary_refused(store, prompts, [{**GLOSSARY[0], "means": "x " * 200}], "over the cap")
+
+
+def test_glossary_needs_cites(store, prompts):
+    glossary_refused(store, prompts, [{**GLOSSARY[0], "cites": []}], "cite")
+
+
+def test_the_intent_body_has_room_for_a_newcomer_story(store, prompts):
+    seed(store, prompts)
+    run = regenerate(store, prompts)
+    claim(store, prompts, "slots")
+    story = {**INTENT, "body": ["A sentence about the product. " * 20, "Another paragraph. " * 40]}
+    status, out = submit(store, prompts, run["id"], "slots", {"intent": story})
+    assert status == 201, out
+
+
+def test_no_glossary_reads_as_null(store, prompts):
+    seed(store, prompts)
+    _, ov = call(store, prompts, "GET", "/projects/m/view/overview")
+    assert ov["glossary"] is None

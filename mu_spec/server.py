@@ -980,7 +980,8 @@ def _tools() -> list[dict[str, Any]]:
             "it was written), `page` (the stored slot, to update rather than "
             "rewrite). A page item also gets `topics` [{id, kind, title, "
             "question}] (what a v4 page may link to) and `visual_kinds` {page: "
-            "[kind]} (the kinds other pages use; make yours differ). Read the "
+            "[kind]} (the kinds other pages use; make yours differ), and `glossary` (the "
+            "project's core terms: use them, defined the same way). Read the "
             "ids with get_context (ids=..., detail as needed).",
             "GET", "/projects/{project}/view/scope",
             {"project": s, "run": s, "item": s}, ("project", "run", "item"),
@@ -988,7 +989,7 @@ def _tools() -> list[dict[str, Any]]:
         tool(
             "submit_view_generation",
             "Submit your claimed work item into its run (`run`, `item`): a "
-            "`slots` item writes only intent, changes and slice_index; a "
+            "`slots` item writes only intent, changes, slice_index and glossary; a "
             "`slice:<name>` or `topic:<id>` item writes only that slot. A slot "
             "not sent keeps its last version. Topics are never named here: "
             "every slice IS its own topic (its `slice:<name>` page), and "
@@ -996,7 +997,8 @@ def _tools() -> list[dict[str, Any]]:
             "item closes; the run completes when all are done. Slots: "
             "`intent` {headline, body:[para], cites}; `changes` [{area: slice|"
             "'project', text, cites}] (never on the first generation); "
-            "`slice_index` {order:[slice], lines:{slice:{text, cites}}}; "
+            "`slice_index` {order:[slice], lines:{slice:{text, cites}}}; `glossary` "
+            "[{term, means, cites}] (1-16 core terms in plain words: term 40, means 240); "
             "`slice:<name>` and `topic:<id>` are topic pages. WRITE v4 (contract "
             "§3b, get_doc 'spec_view_contract'; the visual is a kit spec, get_doc "
             "'kit'): {lead:{question, answer, cites}, sections:[{question, "
@@ -1014,7 +1016,7 @@ def _tools() -> list[dict[str, Any]]:
             "{name, says, cites} (a case is a rule row); a block is {type: "
             "text|diagram|rules, title, ...}. Every text item cites >= 1 live "
             "entry; cites go in `cites`, never an identifier in the reading "
-            "text. Caps (chars): headline 120, intent body 1200, change line "
+            "text. Caps (chars): headline 120, intent body 2400, change line "
             "160 (1400 total), slice line 240, diagram "
             "400, blocks 4000 per page, "
             "block title 80, controls 200, srcdoc 60000. Never write a number "
