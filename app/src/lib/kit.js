@@ -1,6 +1,6 @@
-// COPY of projects/topic-pages/prototype/sim-test/kit/kit.js (sha256 21c7bacafc53), verbatim, so the app builds alone.
+// COPY of projects/topic-pages/prototype/sim-test/kit/kit.js (sha256 d9328a59c045), verbatim, so the app builds alone.
 // Never edit it here: change the prototype kit, run it through prototype/sim-test/run.ts, then re-copy.
-// Topic-page kit v1.2. An agent writes ONE JSON spec (KIT.md); this file draws it as a static or dynamic diagram
+// Topic-page kit v1.3. An agent writes ONE JSON spec (KIT.md); this file draws it as a static or dynamic diagram
 // ("mode": "diagram"), a sequence diagram ("mode": "sequence") or runs it as a live simulation ("mode": "sim"), checks it,
 // and shows "simulation unavailable" with the reason instead of anything it cannot confirm. No eval: expressions go through the small parser below. Runs in the locked 1000x440 frame.
 // DOM contract (BRIEF.md): button[data-scenario][data-expect], [data-readout], html[data-result] = pass | fail.
@@ -135,8 +135,8 @@
   // ---------- the page skeleton (shared by all modes)
   let spec
   try { spec = JSON.parse(document.getElementById("sim").textContent) } catch (e) { spec = {}; bad("the spec is not valid JSON: " + e.message) }
-  const MODE = spec.mode, SIM = MODE === "sim", SEQ = MODE === "sequence"
-  if (!["diagram", "sequence", "sim"].includes(MODE)) bad(`"mode" must be "diagram", "sequence" or "sim"`)
+  const MODE = spec.mode, SIM = MODE === "sim", SEQ = MODE === "sequence", SCENE = MODE === "scene"
+  if (!["diagram", "sequence", "sim", "scene"].includes(MODE)) bad(`"mode" must be "diagram", "sequence", "sim" or "scene"`)
   if (!str(spec.title, 90)) bad("title: 1–90 characters")
   const scen = arr(spec.scenarios)
   if (SIM ? scen.length < 2 || scen.length > 5 : scen.length > 5) bad(SIM ? "scenarios: 2–5" : "scenarios: at most 5 (none makes a static diagram)")
@@ -148,7 +148,7 @@
   const STATIC = !SIM && !scen.length
   const root = document.createElement("div")
   root.className = "kit " + (SIM ? "sim" : "diagram" + (STATIC ? " static" : ""))
-  const head = `<div class="head"><span class="tag">${SIM ? "Simulation" : SEQ ? "Sequence" : STATIC ? "Diagram" : "Dynamic diagram"}</span><h1 title="${esc(spec.title)}">${esc(spec.title)}</h1>${SIM ? "" : `<span class="hint" hidden>hover or click a part for its note</span><span class="axes"></span>`}</div>`
+  const head = `<div class="head"><span class="tag">${SIM ? "Simulation" : SEQ ? "Sequence" : SCENE ? "Scene" : STATIC ? "Diagram" : "Dynamic diagram"}</span><h1 title="${esc(spec.title)}">${esc(spec.title)}</h1>${SIM ? "" : `<span class="hint" hidden>hover or click a part for its note</span><span class="axes"></span>`}</div>`
   const btns = `<div class="scen">${scen.map(s => `<button type="button" data-scenario="${esc(s.id)}" data-expect="${esc(s.expect)}" aria-pressed="false" title="${esc(s.label + " (" + s.entry + "): " + s.expect)}"><b>${esc(s.label)}</b><small>${esc(s.entry)} · expect: ${esc(s.expect)}</small></button>`).join("")}</div>`
   const ctlRow = `<div class="row"><button type="button" data-replay>replay</button><button type="button" data-reset>reset</button>${SIM ? `<button type="button" data-pause>pause</button>` : ""}<button type="button" data-speed>1×</button></div>`
   const readout = `<div class="read" data-readout aria-live="polite"><h2>What just happened</h2><div class="log"></div></div>`
@@ -173,7 +173,7 @@
     if (!SIM) { setSize(stage, STATIC ? 980 : 756, 392); root.style.height = ""; tell({ type: "size", height: 440 }) }
     const w = +stage.getAttribute("width") || 420, h = +stage.getAttribute("height") || 300
     if (!stage.getAttribute("width")) setSize(stage, w, h)
-    const what = SIM ? "simulation" : SEQ ? "sequence" : "diagram", spec0 = "the spec does not hold together: "
+    const what = SIM ? "simulation" : SEQ ? "sequence" : SCENE ? "scene" : "diagram", spec0 = "the spec does not hold together: "
     const shown = String(why).startsWith(spec0) ? `This ${what}'s description has a problem, so it is not shown: ${String(why).slice(spec0.length)}` : `This ${what} was stopped because ${why}.`
     svgEl("text", { x: w / 2, y: h / 2 - 20, "text-anchor": "middle", fill: PAL.down, "font-size": 15, "font-weight": 600 }, stage).textContent = `${what} unavailable`
     const r = wrap(shown, 12, Math.min(w - 40, 640), 400, 4)
@@ -186,7 +186,7 @@
   const setSize = (el, w, h) => { el.setAttribute("width", w); el.setAttribute("height", h); el.setAttribute("viewBox", `0 0 ${w} ${h}`) }
   root.querySelectorAll("[data-scenario]").forEach(b => b.onclick = () => play(scen.find(s => s.id === b.dataset.scenario)))
   root.querySelector("[data-speed]").onclick = e => { speed = speed === 1 ? 2 : speed === 2 ? 0.5 : 1; e.target.textContent = `${speed}×` }
-  const engine = SIM ? simulation() : graph()
+  const engine = SIM ? simulation() : SCENE ? scene() : graph()
   const play = s => { current = s; press(s.id); if (fatal) return unavailable(fatal); engine.play(s) }
   root.querySelector("[data-replay]").onclick = () => current ? play(current) : engine.reset()
   root.querySelector("[data-reset]").onclick = () => { current = null; press(""); fatal ? unavailable(fatal) : engine.reset() }
@@ -649,6 +649,285 @@
         if (wrong.length) return unavailable(`the scenario ended with ${wrong.join("; ")}, which is not what ${s.entry} says`)
         nowOff(); say("Outcome: " + s.expect, "out"); html.dataset.result = "pass"
       }, ((steps.length ? steps[steps.length - 1].at : 0) + 1100) / speed))
+    }
+    return { play, reset }
+  }
+
+  // =====================================================================================================================
+  // Mode "scene" (v5, Andrey 12-26): a pseudo-3D illustration that makes a problem tangible before any mechanism. Blocks
+  // stand on a small isometric grid, optionally on platforms (slabs), joined by links; states show as badges; scenarios
+  // add, remove, move, pulse and set blocks and send along links, then check their asserts. The kit owns all geometry.
+  function scene() {
+    const W = STATIC ? 980 : 756, H = 392
+    setSize(stage, W, H)
+    const grid = obj(spec.grid) ? spec.grid : {}, GW = grid.w, GD = grid.d
+    const plats = arr(spec.platforms), blocks = arr(spec.blocks), links = arr(spec.links), counters = arr(spec.counters)
+    const states = obj(spec.states) ? spec.states : {}
+    const st = k => typeof states[k] === "string" ? { text: states[k], tone: "muted" } : states[k]
+    for (const [k, v] of Object.entries(states)) if (!(str(v, 28) || (obj(v) && str(v.text, 28) && (v.tone === undefined || PAL[v.tone])))) bad(`state ${k}: text ≤ 28 characters, tone from the palette`)
+    if (!scen.length && (Object.keys(states).length || counters.length)) bad("states and counters only with scenarios")
+    const ids = new Set(), uniq = (id, what) => { if (!isId(id) || ids.has(id)) bad(`${what} id "${id}" must be a unique short name`); ids.add(id) }
+    const explain = (o, what) => { if (o.note !== undefined && !str(o.note, 200)) bad(`${what}: note ≤ 200 characters`); if (o.entries !== undefined && (!Array.isArray(o.entries) || o.entries.length > 8 || !o.entries.every(x => str(x, 24)))) bad(`${what}: entries = up to 8 ids`) }
+    const cellOk = (x, y) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < GW && y < GD
+    if (!Number.isInteger(GW) || !Number.isInteger(GD) || GW < 1 || GW > 8 || GD < 1 || GD > 6) bad("grid: {w: 1–8, d: 1–6} cells")
+    if (plats.length > 4) bad("platforms: at most 4")
+    const pById = {}, bById = {}, lById = {}
+    plats.forEach(p => {
+      uniq(p.id, "platform"); pById[p.id] = p; explain(p, `platform ${p.id}`)
+      if (!str(p.label, 24)) bad(`platform ${p.id}: label ≤ 24 characters`)
+      if (![p.x, p.y, p.w, p.d].every(Number.isInteger) || p.w < 1 || p.d < 1 || !cellOk(p.x, p.y) || !cellOk(p.x + p.w - 1, p.y + p.d - 1)) bad(`platform ${p.id}: x, y, w, d must place it inside the grid`)
+      if (p.thickness !== undefined && p.thickness !== "thin" && p.thickness !== "low") bad(`platform ${p.id}: thickness is "thin" or "low"`)
+      p.color = hueOf(p.hue, PAL["slice-6"])
+    })
+    plats.forEach((a, i) => plats.slice(i + 1).forEach(b => { if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.d && b.y < a.y + a.d) bad(`platforms ${a.id} and ${b.id} overlap`) }))
+    if (blocks.length < 1 || blocks.length > 16) bad("blocks: 1–16")
+    const taken = new Set()
+    blocks.forEach(b => {
+      uniq(b.id, "block"); bById[b.id] = b; explain(b, `block ${b.id}`)
+      if (!str(b.label, 18)) bad(`block ${b.id}: label ≤ 18 characters`)
+      if (!cellOk(b.x, b.y)) bad(`block ${b.id}: x, y must be a cell inside the grid`)
+      const p = b.on === undefined ? null : pById[b.on]
+      if (b.on !== undefined && !p) bad(`block ${b.id}: unknown platform ${b.on}`)
+      if (p && !(b.x >= p.x && b.x < p.x + p.w && b.y >= p.y && b.y < p.y + p.d)) bad(`block ${b.id}: its cell is not on platform ${b.on}`)
+      if (taken.has(b.x + "," + b.y)) bad(`block ${b.id}: another block already stands on cell ${b.x},${b.y}`); taken.add(b.x + "," + b.y)
+      if (b.shape !== undefined && !["box", "slab", "stack"].includes(b.shape)) bad(`block ${b.id}: shape is box, slab or stack`)
+      if (b.size !== undefined && !["s", "m", "l"].includes(b.size)) bad(`block ${b.id}: size is s, m or l`)
+      if (b.hidden !== undefined && typeof b.hidden !== "boolean") bad(`block ${b.id}: hidden must be true or false`)
+      if (b.state !== undefined && !st(b.state)) bad(`block ${b.id}: unknown state ${b.state}`)
+      if (b.href !== undefined && !(typeof b.href === "string" && /^#\/topic\?page=[a-z0-9-]+$/.test(b.href))) bad(`block ${b.id}: href must look like #/topic?page=<id>`)
+      b.color = hueOf(b.hue, PAL["slice-1"])
+    })
+    if (links.length > 12) bad("links: at most 12")
+    links.forEach(l => {
+      uniq(l.id, "link"); lById[l.id] = l; explain(l, `link ${l.id}`)
+      if (!bById[l.from] || !bById[l.to] || l.from === l.to) bad(`link ${l.id}: from/to must be two different blocks`)
+      if (l.label !== undefined && !str(l.label, 24)) bad(`link ${l.id}: label ≤ 24 (keep ≤ 14)`)
+    })
+    if (counters.length > 3) bad("counters: at most 3")
+    counters.forEach(c => { uniq(c.id, "counter"); if (!str(c.label, 18) || !num(c.value) || (c.of !== undefined && !num(c.of))) bad(`counter ${c.id}: label ≤ 18, numeric value and of`) })
+    const cnt = v => num(v) || (Array.isArray(v) && v.length === 2 && v.every(num))
+    const chk = (where, o) => {
+      for (const [id, v] of Object.entries(obj(o.set) ? o.set : {})) if (!bById[id] || !st(v)) bad(`${where}: state ${id}=${v} unknown`)
+      for (const [id, v] of Object.entries(obj(o.count) ? o.count : {})) if (!counters.some(c => c.id === id) || !cnt(v)) bad(`${where}: counter ${id} unknown or not a number`)
+      for (const k of ["add", "remove", "pulse"]) for (const id of arr(o[k])) if (!bById[id] && !(k === "pulse" && (pById[id] || lById[id]))) bad(`${where}: ${k} names unknown ${id}`)
+      for (const [id, xy] of Object.entries(obj(o.move) ? o.move : {})) if (!bById[id] || !Array.isArray(xy) || !cellOk(xy[0], xy[1])) bad(`${where}: move ${id} must name a block and a cell inside the grid`)
+    }
+    scen.forEach(s => {
+      let last = 0
+      const steps = arr(s.steps)
+      if (!steps.length) bad(`scenario ${s.id}: no steps`)
+      for (const x of steps) {
+        if (!num(x.at) || x.at < last) bad(`scenario ${s.id}: step times must be numbers in increasing order`); last = x.at
+        const send = typeof x.send === "string" ? { link: x.send } : x.send
+        if (send && (!lById[send.link] || (send.label !== undefined && !str(send.label, 24)))) bad(`scenario ${s.id}: send names unknown link ${send.link}`)
+        chk(`scenario ${s.id} step at ${x.at}`, x)
+        if (x.say !== undefined && typeof x.say !== "string") bad(`scenario ${s.id}: say must be text`)
+        if (typeof x.say === "string" && x.say.length > 160) x.say = x.say.slice(0, 157) + "…"
+      }
+      if (last > 9000) bad(`scenario ${s.id}: last step after 9000 ms`)
+      const a = obj(s.assert) ? s.assert : {}
+      if (!(["states", "counters"].some(k => obj(a[k]) && Object.keys(a[k]).length) || arr(a.present).length || arr(a.absent).length)) bad(`scenario ${s.id}: no assert, so its outcome cannot be checked`)
+      chk(`scenario ${s.id} assert`, { set: a.states, count: a.counters, add: a.present, remove: a.absent })
+    })
+
+    // ---------- geometry: 2:1 isometric; the grid is centred in the stage, and its cell size fits width and height
+    const S = Math.max(16, Math.min(64, (W - 80) / Math.max(1, (GW || 1) + (GD || 1)), (H - 110) / (((GW || 1) + (GD || 1)) / 2)))
+    const TH = { thin: 0.12 * S, low: 0.3 * S }, HT = { s: 0.45 * S, m: 0.8 * S, l: 1.25 * S }
+    const OX = W / 2 - ((GW || 1) - (GD || 1)) * S / 2, OY = (H - ((GW || 1) + (GD || 1)) * S / 2) / 2 + 50
+    const P = (gx, gy, z = 0) => [OX + (gx - gy) * S, OY + (gx + gy) * S / 2 - z]
+    const pts = a => a.map(p => p.map(v => v.toFixed(1)).join(",")).join(" ")
+    // a block stands on whatever platform covers its current cell (a move onto or off a platform lifts or lowers it)
+    const baseOf = b => { const [x, y] = cur ? cur.at[b.id] : [b.x, b.y], p = plats.find(q => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.d); return p ? TH[p.thickness || "thin"] : 0 }
+    // a prism over the rectangle [x0,x1]×[y0,y1] from height z0 to z1: its top and the two faces a viewer sees
+    function prism(g, x0, y0, x1, y1, z0, z1, color, top = 0.9) {
+      const face = (a, o) => svgEl("polygon", { points: pts(a), fill: color, "fill-opacity": o, stroke: C.line, "stroke-width": 1, "stroke-linejoin": "round" }, g)
+      face([P(x0, y1, z0), P(x1, y1, z0), P(x1, y1, z1), P(x0, y1, z1)], LIGHT ? 0.55 : 0.45)       // left front face
+      face([P(x1, y0, z0), P(x1, y1, z0), P(x1, y1, z1), P(x1, y0, z1)], LIGHT ? 0.4 : 0.3)          // right front face
+      return face([P(x0, y0, z1), P(x1, y0, z1), P(x1, y1, z1), P(x0, y1, z1)], top)                // top
+    }
+    let cur, els, timers = [], pinned = null, view = { x: 0, y: 0, z: 1 }
+    const L = { box: {}, labels: {} }
+    const tip = root.querySelector(".tip"), mainEl = root.querySelector(".main")
+    let frameH = 440, grownBy = 0
+    const fitTip = () => { const need = Math.min(440, Math.ceil(tip.getBoundingClientRect().bottom + 10)); if (need > frameH && need !== frameH + grownBy) { grownBy = need - frameH; tell({ type: "size", height: need }) } }
+    const shrinkTip = () => { if (grownBy) { grownBy = 0; tell({ type: "size", height: frameH }) } }
+    if ([...plats, ...blocks, ...links].some(o => o.note || o.entries)) root.querySelector(".hint").hidden = false
+    function showTip(o, r, pin) {
+      tip.innerHTML = `<b>${esc(o.title)}</b>${o.note ? `<p>${esc(o.note)}</p>` : ""}${o.entries && o.entries.length ? `<div class="ent">${o.entries.map(x => `<span>${esc(x)}</span>`).join("")}</div>` : ""}`
+      tip.hidden = false
+      const sb = stage.getBoundingClientRect(), mb = mainEl.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight
+      const scr = q => ({ x: sb.left - mb.left + 1 + (q.x - view.x) * view.z, y: sb.top - mb.top + 1 + (q.y - view.y) * view.z, w: q.w * view.z, h: q.h * view.z })
+      const me = scr(r), lo = { x: sb.left - mb.left, y: sb.top - mb.top }, hi = { x: lo.x + sb.width - w, y: Math.max(lo.y + sb.height, 420 - mb.top) - h }
+      const others = [...Object.values(L.box), ...Object.values(L.labels)].filter(q => q !== r).map(scr)
+      const clamp = (v, a, b) => Math.max(a, Math.min(Math.max(a, b), v)), area = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+      let best = null
+      for (const [x0, y0] of [[me.x + me.w + 8, me.y], [me.x - w - 8, me.y], [me.x, me.y + me.h + 8], [me.x, me.y - h - 8]]) {
+        const c = { x: clamp(x0, lo.x, hi.x), y: clamp(y0, lo.y, hi.y), w, h }
+        const cost = (area(c, me) ? 1e9 : 0) + others.reduce((a, o) => a + area(c, o), 0)
+        if (!best || cost < best.cost) best = { ...c, cost }
+      }
+      tip.style.left = best.x + "px"; tip.style.top = best.y + "px"
+      if (STATIC) fitTip()
+      if (pin !== undefined) pinned = pin ? o : null
+    }
+    const hideTip = force => { if (force || !pinned) { tip.hidden = true; pinned = null; shrinkTip() } }
+    function explainable(el, o, r) {
+      if (!o.note && !(o.entries && o.entries.length)) return
+      el.classList.add("part"); el.setAttribute("tabindex", "0"); el.setAttribute("role", "button")
+      el.setAttribute("aria-label", o.title + (o.note ? ": " + o.note : ""))
+      const toggle = () => { if (pinned !== o) tell({ type: "part", id: o.id, label: o.label, note: o.note, entries: o.entries, href: o.href }); pinned === o ? hideTip(true) : showTip(o, r(), true) }
+      el.addEventListener("mouseenter", () => pinned || showTip(o, r()))
+      el.addEventListener("focus", () => pinned || showTip(o, r()))
+      el.addEventListener("mouseleave", () => hideTip()); el.addEventListener("blur", () => hideTip())
+      el.addEventListener("click", toggle)
+      el.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle() } else if (ev.key === "Escape") hideTip(true) })
+    }
+    const TONE = k => PAL[st(k).tone || "muted"]
+    // one block, drawn at its cell: its prism(s), then its label chip and its state badge above it
+    function drawBlock(b, x, y) {
+      const g = svgEl("g", {}, stage), z0 = baseOf(b), sh = b.shape || "box", h = sh === "slab" ? 0.28 * S : HT[b.size || "m"]
+      const x0 = x + 0.18, y0 = y + 0.18, x1 = x + 0.82, y1 = y + 0.82
+      let top
+      if (sh === "stack") for (let i = 0; i < 3; i++) top = prism(g, x0, y0, x1, y1, z0 + i * h / 3, z0 + (i + 1) * h / 3 - 2, b.color)
+      else top = prism(g, x0, y0, x1, y1, z0, z0 + h, b.color)
+      const [cx, ty] = P(x + 0.5, y + 0.5, z0 + h), lab = fit(b.label, 11.5, 2.2 * S + 30, 600), lw = tw(lab.s, lab.px, 600) + 12
+      const chip = { x: cx - lw / 2, y: ty - S * 0.25 - 22, w: lw, h: 17 }
+      svgEl("rect", { x: chip.x, y: chip.y, width: chip.w, height: chip.h, rx: 4, fill: C.card, "fill-opacity": 0.92, stroke: C.rule }, g)
+      svgEl("text", { x: cx, y: chip.y + 12.5, "text-anchor": "middle", fill: C.fg, "font-size": lab.px, "font-weight": 600 }, g).textContent = lab.s
+      let dot = null, stx = null
+      if (b.state !== undefined) {
+        dot = svgEl("circle", { cx: chip.x + 6, cy: chip.y - 8, r: 3.5 }, g)
+        stx = svgEl("text", { x: chip.x + 13, y: chip.y - 4.5, fill: C.soft, "font-size": 10.5 }, g)
+      }
+      const [lx] = P(x0, y1), [rx] = P(x1, y0), [, by] = P(x1, y1, z0)
+      L.box[b.id] = { x: Math.min(lx, chip.x), y: chip.y - (dot ? 14 : 0), w: Math.max(rx, chip.x + chip.w) - Math.min(lx, chip.x), h: by - chip.y + (dot ? 14 : 0) }
+      explainable(g, { id: b.id, label: b.label, href: b.href, title: b.label, note: b.note, entries: b.entries }, () => L.box[b.id])
+      return { g, top, dot, stx }
+    }
+    function fitView() {
+      if (!STATIC) { setSize(stage, W, H); view = { x: 0, y: 0, z: 1 }; return tell({ type: "size", height: 440 }) }
+      const b = stage.getBBox(), pad = 10, bw = b.width + 2 * pad, bh = b.height + 2 * pad, SW = 980
+      if (!b.width || !b.height) return
+      const z = Math.min(1, SW / bw, H / bh), vw = SW / z, h = Math.max(110, Math.min(H, Math.ceil(bh * z))), vh = h / z
+      view = { x: b.x - pad - (vw - bw) / 2, y: b.y - pad - (vh - bh) / 2, z }
+      stage.setAttribute("width", SW); stage.setAttribute("height", h); stage.setAttribute("viewBox", `${view.x} ${view.y} ${vw} ${vh}`)
+      root.style.height = h + 50 + "px"; frameH = h + 50; grownBy || tell({ type: "size", height: frameH })
+    }
+    const linkPath = l => { const a = bById[l.from], b = bById[l.to], pa = cur.at[a.id], pb = cur.at[b.id]
+      const [x1, y1] = P(pa[0] + 0.5, pa[1] + 0.5, baseOf(a) + HT[a.size || "m"] * 0.6), [x2, y2] = P(pb[0] + 0.5, pb[1] + 0.5, baseOf(b) + HT[b.size || "m"] * 0.6)
+      const lift = 30 + Math.hypot(x2 - x1, y2 - y1) * 0.18
+      return { d: `M${x1.toFixed(1)},${y1.toFixed(1)} Q${((x1 + x2) / 2).toFixed(1)},${(Math.min(y1, y2) - lift).toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`, mx: (x1 + x2) / 2, my: (y1 + y2) / 2 - lift / 2 } }
+    function draw() {
+      stage.replaceChildren(); hideTip(true); root.querySelector(".axes").textContent = "scene: blocks on a grid"
+      L.box = {}; L.labels = {}
+      const defs = svgEl("defs", {}, stage)
+      for (const [id, col] of [["a", C.line], ["n", PAL.teal]]) svgEl("path", { d: "M0,0 L8,4 L0,8 z", fill: col }, svgEl("marker", { id: "s" + id, viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" }, defs))
+      // the floor: a faint grid, so depth reads
+      for (let i = 0; i <= GW; i++) svgEl("line", { x1: P(i, 0)[0], y1: P(i, 0)[1], x2: P(i, GD)[0], y2: P(i, GD)[1], stroke: C.rule }, stage)
+      for (let j = 0; j <= GD; j++) svgEl("line", { x1: P(0, j)[0], y1: P(0, j)[1], x2: P(GW, j)[0], y2: P(GW, j)[1], stroke: C.rule }, stage)
+      els = { b: {}, p: {}, l: {} }
+      for (const p of [...plats].sort((a, b) => (a.x + a.y) - (b.x + b.y))) {
+        const g = svgEl("g", {}, stage), t = TH[p.thickness || "thin"]
+        const top = prism(g, p.x, p.y, p.x + p.w, p.y + p.d, 0, t, p.color, LIGHT ? 0.22 : 0.3)
+        const [lx, ly] = P(p.x, p.y + p.d, 0), f = fit(p.label.toUpperCase(), 10.5, p.w * S, 600)
+        svgEl("text", { x: lx + 4, y: ly + 14, fill: C.soft, "font-size": f.px, "font-weight": 600, "letter-spacing": ".06em" }, g).textContent = f.s
+        const [ax] = P(p.x, p.y + p.d), [bx] = P(p.x + p.w, p.y), [, ay] = P(p.x, p.y, t), [, by] = P(p.x + p.w, p.y + p.d)
+        L.box[p.id] = { x: ax, y: ay, w: bx - ax, h: by - ay + 16 }
+        explainable(g, { id: p.id, label: p.label, title: p.label, note: p.note, entries: p.entries }, () => L.box[p.id])
+        els.p[p.id] = { top }
+      }
+      // blocks back to front, so nearer ones cover farther ones
+      for (const b of [...blocks].sort((a, c) => (cur.at[a.id][0] + cur.at[a.id][1]) - (cur.at[c.id][0] + cur.at[c.id][1]))) {
+        els.b[b.id] = drawBlock(b, ...cur.at[b.id])
+        if (cur.hid[b.id]) { els.b[b.id].g.setAttribute("opacity", 0); els.b[b.id].g.style.pointerEvents = "none" }
+      }
+      for (const l of links) {
+        const g = svgEl("g", {}, stage), q = linkPath(l)
+        const path = svgEl("path", { d: q.d, fill: "none", stroke: C.line, "stroke-width": 1.5, "marker-end": "url(#sa)" }, g)
+        const hitP = svgEl("path", { d: q.d, fill: "none", stroke: "transparent", "stroke-width": 12 }, g)
+        if (l.label) { const lw = tw(l.label, 10.5, 500) + 10, r = { x: q.mx - lw / 2, y: q.my - 8, w: lw, h: 16 }
+          // a label with no room is left off (the link's tip still carries it)
+          if (![...Object.values(L.labels)].some(o => hit(r, o, 2))) { L.labels[l.id] = r
+            svgEl("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 8, fill: C.bg, "fill-opacity": 0.9 }, g)
+            svgEl("text", { x: q.mx, y: r.y + 11.5, "text-anchor": "middle", fill: C.soft, "font-size": 10.5, "font-weight": 500 }, g).textContent = l.label } }
+        explainable(g, { id: l.id, label: l.label || "", title: `${bById[l.from].label} → ${bById[l.to].label}${l.label ? ": " + l.label : ""}`, note: l.note, entries: l.entries }, () => L.labels[l.id] || hitP.getBBox())
+        els.l[l.id] = { g, path }
+        if (cur.hid[l.from] || cur.hid[l.to]) { g.setAttribute("opacity", 0); g.style.pointerEvents = "none" }
+      }
+      for (const [id, v] of Object.entries(cur.st)) setState(id, v)
+    }
+    function setState(id, v) { cur.st[id] = v; const e = els.b[id]; if (!e || !e.dot) return; e.dot.setAttribute("fill", TONE(v)); e.stx.textContent = st(v).text }
+    function drawStrip() {
+      if (!counters.length) return
+      strip.hidden = false; strip.innerHTML = counters.map(c => { const [v, of] = cur.c[c.id]; return `<div>${esc(c.label)} <b>${fmt(v)}${of !== undefined ? ` of ${fmt(of)}` : ""}</b>${of ? `<span class="bar"><i style="width:${Math.max(0, Math.min(100, 100 * v / of))}%"></i></span>` : ""}</div>` }).join("")
+    }
+    const nowOff = () => { for (const e of Object.values(els.b)) e.top.setAttribute("stroke", C.line), e.top.setAttribute("stroke-width", 1); for (const e of Object.values(els.p)) e.top.setAttribute("stroke", C.line); for (const e of Object.values(els.l)) e.path.setAttribute("stroke", C.line), e.path.setAttribute("marker-end", "url(#sa)") }
+    const nowOn = id => { const e = els.b[id] || els.p[id], l = els.l[id]; if (e) { e.top.setAttribute("stroke", PAL.teal); e.top.setAttribute("stroke-width", 2.5) } if (l) { l.path.setAttribute("stroke", PAL.teal); l.path.setAttribute("marker-end", "url(#sn)") } }
+    function reset() {
+      run++; dead = false; timers.forEach(clearTimeout); timers = []
+      cur = { st: {}, c: {}, at: {}, hid: {} }
+      for (const b of blocks) { cur.at[b.id] = [b.x, b.y]; cur.hid[b.id] = !!b.hidden; if (b.state !== undefined) cur.st[b.id] = b.state }
+      for (const c of counters) cur.c[c.id] = [c.value, c.of]
+      draw(); fitView()
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitView)
+      addEventListener("resize", fitView); setTimeout(fitView, 250); setTimeout(fitView, 1500)
+      drawStrip(); logEl.innerHTML = ""; delete html.dataset.result
+      if (!STATIC) say("Pick a scenario; the scene plays it step by step.")
+    }
+    function send(l, label, my) {
+      const pe = els.l[l.id].path, total = pe.getTotalLength(), dot = svgEl("circle", { r: 5, fill: PAL.teal, stroke: C.bg, "stroke-width": 2 }, stage)
+      const tag = label ? svgEl("text", { fill: C.fg, "font-size": 11, "font-weight": 600, stroke: C.bg, "stroke-width": 3, "paint-order": "stroke" }, stage) : null
+      if (tag) tag.textContent = label
+      const t0 = performance.now(), dur = 750 / speed
+      const tick = now => {
+        if (my !== run) return
+        const k = Math.min(1, (now - t0) / dur), { x, y } = pe.getPointAtLength(total * k)
+        dot.setAttribute("cx", x); dot.setAttribute("cy", y)
+        if (tag) { tag.setAttribute("x", x + 8); tag.setAttribute("y", y - 9) }
+        if (k < 1) requestAnimationFrame(tick); else setTimeout(() => { dot.remove(); tag && tag.remove() }, 250 / speed)
+      }
+      requestAnimationFrame(tick)
+    }
+    // a step that changes where blocks stand or which are shown redraws the scene (painter's order stays right); a move
+    // slides the block from its old cell to the new one first
+    function slide(id, to, my, done) {
+      const from = P(cur.at[id][0], cur.at[id][1]), dest = P(to[0], to[1]), g = els.b[id].g, t0 = performance.now(), dur = 600 / speed
+      const tick = now => { if (my !== run) return; const k = Math.min(1, (now - t0) / dur); g.setAttribute("transform", `translate(${(dest[0] - from[0]) * k},${(dest[1] - from[1]) * k})`); if (k < 1) requestAnimationFrame(tick); else done() }
+      requestAnimationFrame(tick)
+    }
+    function play(s) {
+      reset(); const my = run; logEl.innerHTML = ""
+      say(`${s.label} (${s.entry})`)
+      const steps = arr(s.steps)
+      for (const x of steps) timers.push(setTimeout(() => {
+        if (my !== run) return
+        const moves = Object.entries(obj(x.move) ? x.move : {})
+        const finish = () => {
+          if (my !== run) return
+          for (const [id, xy] of moves) cur.at[id] = [xy[0], xy[1]]
+          for (const id of arr(x.add)) cur.hid[id] = false
+          for (const id of arr(x.remove)) cur.hid[id] = true
+          for (const [id, v] of Object.entries(obj(x.set) ? x.set : {})) cur.st[id] = v
+          for (const [id, v] of Object.entries(obj(x.count) ? x.count : {})) { const [a, of] = Array.isArray(v) ? v : [v, cur.c[id][1]]; cur.c[id] = [a, of] }
+          draw(); drawStrip(); nowOff()
+          const sd = typeof x.send === "string" ? { link: x.send } : x.send
+          if (sd && !els.l[sd.link].g.getAttribute("opacity")) { nowOn(sd.link); send(lById[sd.link], sd.label, my) }
+          for (const id of [...Object.keys(x.set || {}), ...arr(x.add), ...arr(x.pulse), ...moves.map(m => m[0])]) nowOn(id)
+          if (x.say) say(x.say)
+        }
+        let left = moves.length
+        if (!left) finish(); else for (const [id, xy] of moves) slide(id, xy, my, () => --left || finish())
+      }, x.at / speed))
+      timers.push(setTimeout(() => {
+        if (my !== run) return
+        const a = s.assert, wrong = []
+        for (const [id, v] of Object.entries(a.states || {})) if (cur.st[id] !== v) wrong.push(`${bById[id].label} is "${st(cur.st[id])?.text ?? "—"}", not "${st(v).text}"`)
+        for (const id of arr(a.present)) if (cur.hid[id]) wrong.push(`${bById[id].label} is not there`)
+        for (const id of arr(a.absent)) if (!cur.hid[id]) wrong.push(`${bById[id].label} is still there`)
+        for (const [id, v] of Object.entries(a.counters || {})) { const [x, of] = Array.isArray(v) ? v : [v]; if (cur.c[id][0] !== x || (of !== undefined && cur.c[id][1] !== of)) wrong.push(`counter ${id} is ${cur.c[id][0]}, not ${x}`) }
+        if (wrong.length) return unavailable(`the scenario ended with ${wrong.join("; ")}, which is not what ${s.entry} says`)
+        nowOff(); say("Outcome: " + s.expect, "out"); html.dataset.result = "pass"
+      }, ((steps.length ? steps[steps.length - 1].at : 0) + 1300) / speed))
     }
     return { play, reset }
   }

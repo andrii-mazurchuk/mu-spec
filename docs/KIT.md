@@ -1,4 +1,4 @@
-# Topic-page kit v1.2: what you write
+# Topic-page kit v1.3: what you write
 
 You write ONE JSON object. The kit draws it, runs it and checks it, always in one look: the last section, **The standard elements**, shows every element and the keys that draw it. You never write code, coordinates (except a
 simulation's world positions), styles or colours.
@@ -11,6 +11,7 @@ simulation's world positions), styles or colours.
 | **dynamic diagram** | `"mode": "diagram"` with `scenarios` | Rarely. The same picture, but the question is about *what happens in order* in a few distinct situations (approved vs declined) and seeing the states change is the answer. On a simple diagram animation adds little: prefer static. |
 | **sequence** | `"mode": "sequence"` | Several actors exchanging messages where the *order* of messages is the point (sign-in, handshake, retry). Never animated: no scenarios. |
 | **simulation** | `"mode": "sim"` | Behaviour that changes *continuously* under numbers the reader can change (delay, loss, rate), with a live chart. Only then. |
+| **scene** | `"mode": "scene"` | A pseudo-3D picture that makes the **problem** tangible before any mechanism: what sits on what, what stands apart, what joins or leaves. Typically the page intro's visual. Scenarios optional. |
 
 **Explain every part.** The reader learns from the notes more than from the picture: give **every node, actor and
 message a `note`** (≤ 200 characters: what it does and what it represents in this system) and the `entries` it comes
@@ -32,7 +33,7 @@ picture. A refused spec is better than a wrong one, but aim to pass: follow the 
 
 | key | rule |
 |---|---|
-| `mode` | `"diagram"`, `"sequence"` or `"sim"` |
+| `mode` | `"diagram"`, `"sequence"`, `"sim"` or `"scene"` |
 | `title` | what the visual shows, as a short noun phrase ("Page lifecycle", "Who talks to whom at sign-in"), ≤ 60 characters. The page already prints the section's question above the frame: never repeat it. |
 | `scenarios` | sim: 2–5; diagram: 0–5 (none = static); sequence: none (time diagrams never move). Each: `id` (short name), `label` ≤ 40, `entry` ≤ 24 (the entry id it demonstrates, e.g. `"P-2"`), `expect` ≤ 120 (the outcome in words a reader checks) |
 
@@ -214,6 +215,54 @@ Capacity: about 12 messages with a group or two, fewer with many groups; the rea
 
 ---
 
+## Scene (`"mode": "scene"`)
+
+A small isometric world: **blocks** stand on a grid of cells, optionally on **platforms** (slabs), joined by
+**links** (arcs). You give cells; the kit draws depth, order and labels. Use a scene to show the problem a slice
+solves, before any flow: the gateway as a thin plank with the units standing on it, a unit far from the others, a
+queue piling up. A scene is not a flow chart: if the point is the order of steps, draw a diagram or a sequence.
+
+```json
+{
+  "mode": "scene",
+  "title": "Units on the gateway",
+  "grid": {"w": 6, "d": 4},
+  "platforms": [
+    {"id": "gw", "label": "Gateway", "x": 0, "y": 0, "w": 6, "d": 2, "thickness": "thin", "hue": "slice-6",
+     "note": "The one process every unit sits behind: it routes requests and serves each unit's page.", "entries": ["S-01"]}
+  ],
+  "blocks": [
+    {"id": "pu", "label": "pu", "on": "gw", "x": 1, "y": 0, "shape": "box", "size": "m", "hue": "slice-2", "note": "Runs agent sessions from a queue.", "entries": ["S-31"]},
+    {"id": "spec", "label": "mu-spec", "on": "gw", "x": 3, "y": 0, "shape": "stack", "size": "l", "hue": "slice-1", "note": "Holds the spec; its stack is the layers it stores.", "entries": ["S-12"]},
+    {"id": "you", "label": "You", "x": 2, "y": 3, "size": "s", "hue": "slice-5", "note": "The reader, outside the node.", "entries": ["S-02"]}
+  ],
+  "links": [
+    {"id": "l1", "from": "pu", "to": "spec", "label": "claims work"},
+    {"id": "l2", "from": "you", "to": "spec", "label": "reads"}
+  ]
+}
+```
+
+| key | rule |
+|---|---|
+| `grid` | `{w: 1–8, d: 1–6}` cells. x runs to the right-back, y to the left-front. Keep it small: 6 × 4 is plenty. |
+| `platforms` | ≤ 4 slabs: `id`, `label` ≤ 24, `x`, `y`, `w`, `d` (cells, inside the grid), `thickness` `"thin"` or `"low"`, `hue`, **`note`** and **`entries`** (required). Platforms never overlap. |
+| `blocks` | 1–16: `id`, `label` ≤ 18, `x`, `y` (a cell; one block per cell), optional `on` (a platform id; the cell must be on it), `shape` `"box"` (default), `"slab"` (flat) or `"stack"` (three layers: something layered or piled), `size` `"s"`, `"m"` (default) or `"l"` (height), `hue`, `state`, `hidden: true` (starts absent; a scenario adds it), `href`, **`note`** and **`entries`** (required). |
+| `links` | ≤ 12 arcs between two different blocks: `id`, `from`, `to`, `label` ≤ 24 (keep ≤ 14; a label with no room is left off, its text stays in the link's note), `note`, `entries`. |
+| `states`, `counters` | only with scenarios, as in a dynamic diagram. A block's state shows as a dot and word above its label. |
+| `scenarios` | 0–5 (none = a still scene). Each: `id`, `label`, `entry`, `expect`, `steps`, `assert`. |
+
+A **step**: `at` (ms, increasing, last ≤ 9000) and any of `add` `[block ids]`, `remove` `[block ids]`,
+`move` `{block: [x, y]}` (the block slides there; it rises onto a platform if the cell is on one), `set`
+`{block: state}`, `pulse` `[ids]` (outlined in teal), `send` (a link id, or `{"link", "label"}`: a dot travels the
+arc), `count` `{counter: value}`, `say` (≤ 160). The **assert** (required, non-empty): `{"states", "present": [ids],
+"absent": [ids], "counters"}`.
+
+Nothing moves outside a scenario. A still scene takes the height its content needs; a scene with scenarios takes the
+full 1000 × 440 frame. A still scene may be a simulation's static fallback.
+
+---
+
 ## Simulation ("mode": "sim")
 
 A world of **entities** (each a set of numeric vars, with `x`, `y` drawn on a field), **rules** that update the vars
@@ -378,5 +427,7 @@ visuals a page needs, when a dynamic diagram or a simulation earns its place, an
 | **Sequence: Bracket over messages** | A tinted bracket over a span of messages names a repeat or condition ("once per page", "retry, at most 3"). Brackets nest or stay apart, never cross. | `"groups": [{"id": "each", "label": "once per page", "first": "m1", "last": "m3", "hue": "slice-2"}]` |
 | **Dynamic diagram: States, scenarios, readout** | A dynamic diagram (rare: only when seeing states change is the answer). Each node shows a state: a dot in its tone plus the word. The scenario buttons sit beside the diagram, each with its entry and expected outcome; a teal dot travels the edge being sent; "What just happened" logs each step and ends with the checked outcome. | `"states": {"idle": "waiting", "paid": {"text": "paid", "tone": "ok"}} · "scenarios": [{"id", "label", "entry", "expect", "steps", "assert"}]` |
 | **Simulation: Simulation** | Only for behaviour that changes continuously under numbers the reader can change. The field has a grid and entities drawn as heading arrows (one hue per kind); messages are dots in flight that end in a ring in the channel hue when accepted. Sliders, scenario buttons and controls sit on the left; the live chart (dashed limit) and the log sit on the right; stats lines run under the field. A rejected message ends in a red ring, a lost one fades out (with a loss key), and ghosts mark what an entity believes (see KIT.md Simulation). | `field, params, entities, rules, channels, metrics, log, invariants, scenarios (see the Simulation section)` |
+| **Scene: Scene: blocks on platforms** | A pseudo-3D picture of the problem before any mechanism: blocks stand on an isometric grid, optionally on a platform (a slab), joined by arcs. The kit owns all geometry; you give cells. Use it to make a slice's problem tangible (what sits on what, what is far from what). | `"grid": {"w": 6, "d": 4} · "platforms": [{"id": "gw", "label": "Gateway", "x": 0, "y": 0, "w": 6, "d": 2, "thickness": "thin", "note": "…", "entries": ["…"]}] · "blocks": [{"id": "pu", "label": "pu", "on": "gw", "x": 1, "y": 0, "shape": "box", "size": "m", "note": "…", "entries": ["…"]}] · "links": [{"id": "l1", "from": "pu", "to": "spec", "label": "claims"}]` |
+| **Scene: Scene with scenarios** | The same scene, played: steps add or remove blocks (a block can start hidden), move them to another cell, set their state badge, pulse them, and send a dot along a link. The assert checks states, which blocks are present or absent, and counters. | `"hidden": true on a block · steps: {"at", "add": [ids], "remove": [ids], "move": {"id": [x, y]}, "set": {"id": state}, "pulse": [ids], "send": "link", "count", "say"} · assert: {"states", "present", "absent", "counters"}` |
 | **Frame: Refusal** | Anything the kit cannot confirm is never drawn: the frame says "unavailable" with the reason, and the page shows the section's static fallback if it has one. | `(no keys: the kit's answer to a spec it cannot confirm)` |
 <!-- elements:end -->
