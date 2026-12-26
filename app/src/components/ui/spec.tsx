@@ -243,15 +243,15 @@ function PageHub({ entries }: { entries: HubEntry[] }) {
 }
 
 /** Every topic page: title, what it explains, the slices it touches, illustration or not (S20 on the overview, S24 on all topics). */
-function TopicList({ topics, href, sliceHref, compact }: { topics: { id: string; title: string; illustration: boolean; line: string; touches: string[]; stale?: string }[]; href: (id: string) => string; sliceHref: (name: string) => string; compact?: boolean }) {
+function TopicList({ topics, href, sliceHref, compact }: { topics: { id: string; title: string; illustration: boolean; line: string; touches: string[]; stale?: string; kind?: string; slice?: string | null }[]; href: (id: string) => string; sliceHref: (name: string) => string; compact?: boolean }) {
   if (!topics.length) return <p className="m-0 text-muted-foreground">No topic pages yet. Topic pages are agreed between you and the agent for this project; none exists.</p>
   return (
     <ul className="m-0 flex list-none flex-col p-0">
       {topics.map(t => (
         <li key={t.id} className="border-b py-2">
-          <a href={href(t.id)}>{t.title}</a>{t.stale && <StaleMark reason={t.stale} />}<span className="text-xs text-muted-foreground"> · {t.illustration ? "illustration" : "blocks only"}</span>
+          <a href={href(t.id)}>{t.title}</a>{t.stale && <StaleMark reason={t.stale} />}<span className="text-xs text-muted-foreground"> · {t.kind === "slice" ? "slice topic" : t.kind === "custom" ? (t.slice ? `custom, under ${t.slice}` : "custom, project-wide") : t.kind === "generated" ? "earlier generated topic" : t.illustration ? "illustration" : "blocks only"}</span>
           <div className="text-sm">{t.line}</div>
-          {!compact && <div className="text-xs text-muted-foreground">touches {t.touches.map((n, i) => <span key={n}>{i > 0 && ", "}<a href={sliceHref(n)} className="whitespace-nowrap">{n}</a></span>)}</div>}
+          {!compact && t.touches.length > 0 && <div className="text-xs text-muted-foreground">touches {t.touches.map((n, i) => <span key={n}>{i > 0 && ", "}<a href={sliceHref(n)} className="whitespace-nowrap">{n}</a></span>)}</div>}
         </li>))}
     </ul>
   )

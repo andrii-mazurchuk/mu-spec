@@ -900,7 +900,10 @@ def _tools() -> list[dict[str, Any]]:
             "latest authored slots (intent, slice one-liners, which slice "
             "slots are explained, topics) with their stale marks, the latest "
             "generation, unread counts, the read mark and any pending "
-            "regenerate request. Every number is computed on this call.",
+            "regenerate request. Each slice and topic carries `shape` (3, 4 or "
+            "null); topics also `question`, `backlinks` and `removed_links`; "
+            "`status.same_visual_kinds` reports pages alike (never refused). "
+            "Every number is computed on this call.",
             "GET", "/projects/{project}/view/overview", {"project": s}, ("project",),
         ),
         tool(
@@ -940,7 +943,8 @@ def _tools() -> list[dict[str, Any]]:
             "Create, update or retire a CUSTOM spec-view topic -- only on a "
             "person's request (Andrey 12-23: every slice is already its own "
             "topic; custom ones are added on request, never invented). "
-            "`id` lowercase letters/digits/'-'; `title` <= 80; `line` <= 160; "
+            "`id` lowercase letters/digits/'-', never a slice name and never "
+            "a retired id; `title` <= 80; `line` <= 160; "
             "`slice` the slice it sits under (omit for project-wide); "
             "`entries` the live entries it is about -- a change to any of them "
             "regenerates this topic and no other. `retire: true` with `id` "
@@ -974,8 +978,10 @@ def _tools() -> list[dict[str, Any]]:
             "the previous run, each with its live successor `now` and `area`; "
             "null on the first run), `stale` (the page's cites retired since "
             "it was written), `page` (the stored slot, to update rather than "
-            "rewrite). Read the ids with get_context (ids=..., detail as "
-            "needed).",
+            "rewrite). A page item also gets `topics` [{id, kind, title, "
+            "question}] (what a v4 page may link to) and `visual_kinds` {page: "
+            "[kind]} (the kinds other pages use; make yours differ). Read the "
+            "ids with get_context (ids=..., detail as needed).",
             "GET", "/projects/{project}/view/scope",
             {"project": s, "run": s, "item": s}, ("project", "run", "item"),
         ),
@@ -991,7 +997,18 @@ def _tools() -> list[dict[str, Any]]:
             "`intent` {headline, body:[para], cites}; `changes` [{area: slice|"
             "'project', text, cites}] (never on the first generation); "
             "`slice_index` {order:[slice], lines:{slice:{text, cites}}}; "
-            "`slice:<name>` and `topic:<id>` are topic pages {blocks:[block], "
+            "`slice:<name>` and `topic:<id>` are topic pages. WRITE v4 (contract "
+            "§3b, get_doc 'spec_view_contract'; the visual is a kit spec, get_doc "
+            "'kit'): {lead:{question, answer, cites}, sections:[{question, "
+            "caption, cites, details?, visual?:<kit spec>, fallback?:<static "
+            "diagram>, noVisual?:{reason}, deeper?:<custom topic>}], links?:"
+            "[{target, why}]}. v4 caps: lead question 240 (one sentence, '?'), "
+            "answer 240 (one sentence), section question 120 ('?'), caption 360 "
+            "and <= 3 sentences, details 1500, why/reason 160, 1-8 sections, at "
+            "most 1 in 5 without a visual, a sim needs a static fallback, note + "
+            "entries on every node and actor, every entry live, href "
+            "'#/topic?page=<id>' of a live topic. The older v3 shape is still "
+            "accepted: {blocks:[block], "
             "illustration?:{srcdoc, controls}}. A diagram is a CHAIN {nodes:[{label}], "
             "edges:[{label}], cites} with one edge fewer than nodes; a rule is "
             "{name, says, cites} (a case is a rule row); a block is {type: "
@@ -1021,8 +1038,10 @@ def _tools() -> list[dict[str, Any]]:
             "the latest): per slot `{n, value, stale}`, where `n` is the "
             "generation that wrote it and `stale` lists each cite retired "
             "since, with its live successor (`now`) and that successor's "
-            "slice (`area`). Read this before regenerating: re-write only "
-            "stale or moved slots.",
+            "slice (`area`). A page slot also carries `section_stale` (one "
+            "stale list per v4 section), `removed_links` (targets no longer "
+            "live) and `backlinks` [{from, why}] (pages pointing here). Read "
+            "this before regenerating: re-write only stale or moved slots.",
             "GET", "/projects/{project}/view/pages",
             {"project": s, "as_of": {"type": "integer"}}, ("project",),
         ),

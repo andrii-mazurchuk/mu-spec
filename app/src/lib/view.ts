@@ -12,18 +12,27 @@ export type Rule = { name: string; says: string; cites: string[]; mark?: Mark; w
 export type Diagram = { nodes: Node[]; edges: Edge[]; cites: string[] }
 export type Slots = { dataFlow: boolean; infoFlow: boolean; gates: boolean }
 /** One slice: `id` is its name (the address of its subpage); `layers` is [B, A, S]. */
-export type Slice = { id: string; name: string; entries: number; summary: string; slots: Slots; stale?: string; layers?: [number, number, number]; tests?: number }
+export type Slice = { id: string; name: string; entries: number; summary: string; slots: Slots; stale?: string; layers?: [number, number, number]; tests?: number
+  /** v3.1: which shape its page has. "topic" = a topic page (v4 or the v3.1 blocks), "legacy" = the old slice shape. */
+  page?: "topic" | "legacy" | null; reached?: string | null }
 export type Change = { slice: string; text: string; scope: string; cites: string[] }
 export type Generation = { n: number; at: string; note: string; read?: string; changes: Change[] }
 export type Behaviour = { id: string; says: string; slice?: string; tests: number | null }
 export type Status = { sound: boolean; complete: boolean; clean: boolean; findings: number; split: number; cosmetic: number; other: string; unserved: number; unassignedTests: number; waiting: number; staleSubpages: number }
 export type IntentText = { headline: string; body: string[]; cites: string[]; from: string }
-export type Topic = { id: string; title: string; illustration: boolean; line: string; touches: string[]; stale?: string }
+/** v3.1: every slice is a topic (kind "slice", id = the slice's name); custom topics sit under a slice or project-wide. */
+export type Topic = { id: string; title: string; illustration: boolean; line: string; touches: string[]; stale?: string; kind?: "slice" | "custom" | "generated"; slice?: string | null; question?: string }
+/** A kit spec (topic-pages KIT.md): agent-written JSON the kit draws, runs and checks inside the locked frame. */
+export type KitSpec = { mode: string; title: string; [key: string]: unknown }
+/** v4: one sub-question, answered by its visual first; `stale` when one of its cites was superseded. */
+export type TopicSection = { question: string; visual?: KitSpec; fallback?: KitSpec; caption?: string; cites: string[]; details?: string; deeper?: string; noVisual?: string; stale?: string }
+/** v4: the page teaches one lead question through question sections; links are authored, backlinks computed (backlinksOf). */
+export type TopicBody = { lead: { question: string; answer: string; cites: string[] }; sections: TopicSection[]; links: { target: string; why: string }[]; removed?: string[]; backlinks?: { from: string; why: string | null }[] }
 export type Block =
   | { type: "text"; title: string; body: string[]; cites: string[] }
   | { type: "diagram"; title: string; nodes: Node[]; edges: Edge[]; cites: string[] }
   | { type: "rules"; title: string; rows: Rule[] }
-export type TopicPage = { id: string; title: string; blocks: Block[]; illustration?: { srcdoc: string; controls: string }; stale?: string }
+export type TopicPage = { id: string; title: string; blocks: Block[]; illustration?: { srcdoc: string; controls: string }; stale?: string; v4?: TopicBody }
 export type SliceDetail = { responsibility: string[]; respCites: string[]; dataFlow?: Diagram; infoFlow?: Diagram; gates?: Rule[]; rules: Rule[]; stale?: string }
 
 /** Everything the eight pages draw, for one project, as of one load. */
@@ -60,14 +69,18 @@ type CRule = { name: string; says: string; cites: string[] }
 type CSlice = { responsibility: { body: string[]; cites: string[] }; data_flow?: CDiagram; info_flow?: CDiagram; gates?: CRule[]; rules: CRule[] }
 type CBlock = { type: "text"; title: string; body: string[]; cites: string[] } | ({ type: "diagram"; title: string } & CDiagram) | { type: "rules"; title: string; rows: CRule[] }
 type CTopic = { blocks: CBlock[]; illustration?: { srcdoc: string; controls: string } }
-export type CSlot<T = unknown> = { n: number; value: T; stale: CStale[] }
+/** v4 topic slot (SPEC_VIEW_CONTRACT §3b, 2026-12-26): lead, question sections with kit visuals, authored links. */
+type CTopicV4 = { lead: { question: string; answer: string; cites: string[] }; sections: { question: string; visual?: KitSpec; fallback?: KitSpec; caption?: string; cites: string[]; details?: string; deeper?: string; noVisual?: { reason: string } }[]; links?: { target: string; why: string }[] }
+/** v4 reads mu-spec adds to a page slot (§3b): stale per section, links to topics no longer live, backlinks. */
+type CV4Reads = { section_stale?: CStale[][]; removed_links?: string[]; backlinks?: { from: string; why: string | null }[] }
+export type CSlot<T = unknown> = { n: number; value: T; stale: CStale[] } & CV4Reads
 export type COverview = {
   status: { sound: boolean; complete: boolean; clean: boolean; findings: number; cosmetic: number; by_kind: Record<string, number>; unserved: number; unassigned_tests: number; waiting: number; stale_pages: number }
   layers: Record<string, number>
   intent_entries: { id: string; title: string }[]
-  slices: { name: string; entries: number; layers: { B: number; A: number; S: number }; reached: string | null; tests: number; line: string | null; explained: { data_flow: boolean; info_flow: boolean; gates: boolean } | null; stale: CStale[] }[]
+  slices: { name: string; entries: number; layers: { B: number; A: number; S: number }; reached: string | null; tests: number; line: string | null; explained: { data_flow: boolean; info_flow: boolean; gates: boolean } | null; stale: CStale[]; page?: "topic" | "legacy" | null }[]
   intent: { headline: string; body: string[]; cites: string[]; stale: CStale[] } | null
-  topics: { id: string; title: string; line: string; illustration: boolean; touches: string[]; stale: CStale[] }[]
+  topics: { id: string; title: string; line: string; illustration: boolean; touches: string[]; stale: CStale[]; page?: string; kind?: "slice" | "custom" | "generated"; slice?: string | null; question?: string }[]
   generation: { n: number; at: number; covered: string[]; topics_covered?: string[]; complete?: boolean } | null
   /** v3: the open run, while one is: generation n, k of m pages written */
   in_progress?: { n: number; done: number; total: number; slots_done?: boolean; pages_done?: number; pages_total?: number } | null
@@ -113,10 +126,31 @@ export const sliceDetail = (s: CSlot<CSlice>): SliceDetail => ({
   responsibility: s.value.responsibility.body, respCites: s.value.responsibility.cites,
   dataFlow: diagram(s.value.data_flow), infoFlow: diagram(s.value.info_flow), gates: s.value.gates, rules: s.value.rules, stale: staleReason(s.stale),
 })
-export const topicPage = (id: string, title: string, s: CSlot<CTopic>): TopicPage => ({
-  id, title, stale: staleReason(s.stale), illustration: s.value.illustration,
-  blocks: s.value.blocks.map(b => b.type === "diagram" ? { type: "diagram", title: b.title, ...diagram(b)! } : b),
-})
+const isV4 = (v: unknown): v is CTopicV4 => !!v && typeof v === "object" && Array.isArray((v as CTopicV4).sections)
+export const topicPage = (id: string, title: string, s: CSlot<CTopic | CTopicV4>): TopicPage => {
+  const v = s.value
+  if (isV4(v)) return {
+    id, title, stale: staleReason(s.stale), blocks: [],
+    v4: {
+      lead: v.lead, links: v.links ?? [], removed: s.removed_links, backlinks: s.backlinks,
+      // a section is stale when mu-spec says so (its cites, part and scenario entries: section_stale), else when one of its cites was superseded (C10)
+      sections: v.sections.map((x, i) => ({ question: x.question, visual: x.visual, fallback: x.fallback, caption: x.caption, cites: x.cites, details: x.details, deeper: x.deeper, noVisual: x.noVisual?.reason,
+        stale: staleReason(s.section_stale?.[i] ?? s.stale.filter(t => x.cites.includes(t.cite))) })),
+    },
+  }
+  return { id, title, stale: staleReason(s.stale), illustration: v.illustration, blocks: v.blocks.map(b => b.type === "diagram" ? { type: "diagram", title: b.title, ...diagram(b)! } : b) }
+}
+/** A slice slot in the old slice shape (v3) or in the topic shape (v3.1 blocks, v4). */
+const isSliceShape = (v: unknown) => !!v && typeof v === "object" && "responsibility" in (v as object)
+/** Backlinks, computed from every loaded page's authored links (S04): who links to `id`, and why. */
+export const backlinksOf = (pages: Record<string, TopicPage>, id: string): { from: string; title: string; why: string }[] =>
+  // mu-spec serves them (§3b: links, deeper and node hrefs); computed here only when it has not
+  pages[id]?.v4?.backlinks ? pages[id].v4!.backlinks!.map(b => ({ from: b.from, title: pages[b.from]?.title ?? b.from, why: b.why ?? "links here from one of its diagrams" })) :
+  Object.values(pages).flatMap(p => p.id === id || !p.v4 ? [] : [
+    ...p.v4.links.filter(l => l.target === id).map(l => ({ from: p.id, title: p.title, why: l.why })),
+    // a visual's deeper link counts too (C11): the deeper topic lists the page it came from
+    ...p.v4.sections.filter(x => x.deeper === id && !p.v4!.links.some(l => l.target === id)).slice(0, 1).map(x => ({ from: p.id, title: p.title, why: `goes deeper from "${x.question}"` })),
+  ])
 export const generation = (g: CGeneration): Generation => ({
   n: g.n, at: at(g.at), read: g.read_at ? at(g.read_at) : undefined,
   note: `${g.read_at ? `read ${at(g.read_at)}` : "unread"} · covered ${covered(g.covered, g.topics_covered)}`,
@@ -129,13 +163,14 @@ export function adapt(project: string, o: COverview, pages: Record<string, CSlot
   const slices: Slice[] = o.slices.map(s => ({
     id: s.name, name: s.name, entries: s.entries, summary: s.line ?? "", stale: staleReason(s.stale), tests: s.tests,
     slots: { dataFlow: !!s.explained?.data_flow, infoFlow: !!s.explained?.info_flow, gates: !!s.explained?.gates },
-    layers: [s.layers.B, s.layers.A, s.layers.S],
+    layers: [s.layers.B, s.layers.A, s.layers.S], page: s.page, reached: s.reached,
   }))
   const generations = gens.map(generation)
   const sliceDetailOf: Record<string, SliceDetail> = {}, topicPages: Record<string, TopicPage> = {}
   for (const [k, slot] of Object.entries(pages)) {
-    if (k.startsWith("slice:")) sliceDetailOf[k.slice(6)] = sliceDetail(slot)
-    if (k.startsWith("topic:")) { const id = k.slice(6); topicPages[id] = topicPage(id, o.topics.find(t => t.id === id)?.title ?? id, slot) }
+    const id = k.slice(6), title = o.topics.find(t => t.id === id)?.title ?? id
+    if (k.startsWith("slice:")) { if (isSliceShape(slot.value)) sliceDetailOf[id] = sliceDetail(slot); else topicPages[id] = topicPage(id, title, slot) }
+    if (k.startsWith("topic:")) topicPages[id] = topicPage(id, title, slot)
   }
   const first = gens.length ? gens[gens.length - 1] : null
   return {
@@ -156,7 +191,7 @@ export function adapt(project: string, o: COverview, pages: Record<string, CSlot
     slices,
     generations,
     unread: generations.filter(g => !g.read && g.changes.length),
-    topics: o.topics.map(t => ({ id: t.id, title: t.title, line: t.line, illustration: t.illustration, touches: t.touches, stale: staleReason(t.stale) })),
+    topics: o.topics.map(t => ({ id: t.id, title: t.title, line: t.line, illustration: t.illustration, touches: t.touches ?? [], stale: staleReason(t.stale ?? []), kind: t.kind, slice: t.slice, question: t.question })),
     sliceDetail: sliceDetailOf,
     topicPages,
     behaviours: cov ? cov.behaviours.map(b => ({ id: b.id, says: b.title, slice: b.slice ?? undefined, tests: b.tests })) : [],
@@ -226,6 +261,16 @@ export function diffIntent(was: IntentText | null | undefined, now: IntentText):
 }
 /** A topic page, compared block by block (by position). */
 export function diffTopic(was: TopicPage | undefined, now: TopicPage): Section[] {
+  if (now.v4) {
+    // v4: the lead, then each section by position: its caption and explanation compared as text; a changed visual is named
+    const w = was?.v4, lead = diffParas(w && [w.lead.question, w.lead.answer], [now.v4.lead.question, now.v4.lead.answer])
+    return [{ kind: "prose", title: "Lead question", paras: lead, cites: now.v4.lead.cites, changed: lead.some(p => p.mark) } as Section,
+      ...now.v4.sections.map((x, i) => {
+        const o = w?.sections[i], paras = diffParas(o && [o.question, o.caption ?? "", o.details ?? ""].filter(Boolean), [x.question, x.caption ?? "", x.details ?? ""].filter(Boolean))
+        const visual = !!w && JSON.stringify(o?.visual) !== JSON.stringify(x.visual)
+        return { kind: "prose", title: `Section ${i + 1}${visual ? " · its visual changed" : ""}`, paras, cites: x.cites, changed: visual || paras.some(p => p.mark) } as Section
+      })]
+  }
   return now.blocks.map((b, i) => {
     const o = was?.blocks[i]
     if (b.type === "text") { const paras = diffParas(o?.type === "text" ? o.body : undefined, b.body); return { kind: "prose", title: b.title, paras, cites: b.cites, changed: paras.some(p => p.mark) } as Section }
@@ -268,7 +313,7 @@ export async function loadPagesAsOf(project: string, n: number): Promise<{ slice
   const r = await get<{ slots: Record<string, CSlot<any>> }>(`${base(project)}/pages?as_of=${n}`)
   const out = { sliceDetail: {} as Record<string, SliceDetail>, topicPages: {} as Record<string, TopicPage>, intent: null as IntentText | null }
   for (const [k, slot] of Object.entries(r.slots)) {
-    if (k.startsWith("slice:")) out.sliceDetail[k.slice(6)] = sliceDetail(slot)
+    if (k.startsWith("slice:")) { if (isSliceShape(slot.value)) out.sliceDetail[k.slice(6)] = sliceDetail(slot); else out.topicPages[k.slice(6)] = topicPage(k.slice(6), k.slice(6), slot) }
     if (k.startsWith("topic:")) out.topicPages[k.slice(6)] = topicPage(k.slice(6), k.slice(6), slot)
     if (k === "intent") out.intent = { ...(slot.value as IntentText), from: "" }
   }

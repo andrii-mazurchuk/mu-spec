@@ -25,7 +25,8 @@ def test_overview_counts_layers_and_slices(store, prompts):
     assert out["slices"] == [{"name": "listings", "entries": 3,
                               "layers": {"B": 1, "A": 1, "S": 1},
                               "reached": "S", "tests": 1,
-                              "line": None, "page": None, "explained": None, "stale": []}]
+                              "line": None, "page": None, "shape": None, "explained": None,
+                              "stale": []}]
     assert out["intent"] is None
     # Every slice with entries is its own topic (Andrey 12-23).
     assert [t["id"] for t in out["topics"]] == ["listings"]
@@ -59,7 +60,7 @@ def test_overview_reached_is_the_deepest_layer_with_entries(store, prompts):
     _, out = call(store, prompts, "GET", "/projects/m/view/overview")
     empty = next(s for s in out["slices"] if s["name"] == "empty-one")
     assert empty == {"name": "empty-one", "entries": 0, "layers": {"B": 0, "A": 0, "S": 0},
-                     "reached": None, "tests": 0, "line": None, "page": None,
+                     "reached": None, "tests": 0, "line": None, "page": None, "shape": None,
                      "explained": None, "stale": []}
     assert "empty-one" not in [t["id"] for t in out["topics"]]  # no entries, no topic
 

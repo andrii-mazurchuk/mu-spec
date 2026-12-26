@@ -1,4 +1,4 @@
-# Spec view: the slot contract (v3.1, 2026-12-23)
+# Spec view: the slot contract (v4, 2026-12-26; v3.1 still served)
 
 mu-spec's half of the generated spec view. Built against the approved UI
 (claude-frontend-87, `projects/mu-spec-view`: `app/src/fixtures/spec.ts` shapes,
@@ -137,6 +137,70 @@ The illustration renders at a FIXED 192 px height, in an iframe with `sandbox=al
 - `explained`;
 - a topic's `illustration` and `touches`;
 - all version differences (the page computes them from two stored versions).
+
+## 3b. Topic pages v4 (Andrey 12-26)
+
+A `slice:<name>` or `topic:<id>` slot whose value has `sections` is a v4 page. Anything else is checked as v3 (above), which stays accepted, and stored v3 pages keep serving. The page design comes from the frontend's topic-pages project (`FOR-MU-SPEC.md`, `PRD.md`); the visual is the kit's spec, verbatim from `docs/KIT.md`.
+
+```
+page    = {lead, sections: [section], links?: [link]}          // no illustration in v4
+lead    = {question, answer, cites}
+section = {question, caption, cites, details?,
+           visual?: <kit spec>, fallback?: <static kit diagram>,
+           noVisual?: {reason}, deeper?: <custom topic id>}
+link    = {target: <topic id>, why}
+```
+
+**Caps.** These are Andrey's provisional caps (12-26: "test your caps first").
+
+| field | rule |
+|---|---|
+| `lead.question` | ≤ 240 chars, one sentence, ends in `?` |
+| `lead.answer` | ≤ 240 chars, one sentence |
+| `section.question` | ≤ 120 chars, one sentence, ends in `?` |
+| `caption` | ≤ 360 chars and ≤ 3 sentences |
+| `details` | optional; ≤ 1500 chars (folded on the page) |
+| `noVisual.reason`, `link.why` | ≤ 160 |
+| sections | 1–8; at most 1 in 5 without a visual |
+| links | ≤ 12; a live slice topic or custom topic, never the page itself |
+| one visual or fallback | ≤ 24000 chars of JSON |
+
+**Checks at submit** (definitional only; `mu_spec/kit_spec.py` for the visual):
+1. Every v3 rule that still applies: unknown fields, types, live cites, no entry ids in reading text.
+2. Exactly one of `visual` and `noVisual`. A `fallback` only beside a visual. A `fallback` is a static diagram (mode `diagram`, no scenarios). Every `sim` visual needs one.
+3. `deeper` names another custom topic, defined first with `define_view_topic`.
+4. **The visual's shape and caps, as KIT.md states them:**
+   - mode `diagram` | `sequence` | `sim`; title ≤ 60;
+   - ids unique and named `^[A-Za-z_][A-Za-z0-9_]{0,23}$`;
+   - every edge, message, group, state, counter, step and assert resolves;
+   - palette names only;
+   - nodes 2–14 and edges ≤ 22; actors 2–8 and messages 1–24; entities 1–40, metrics 1–3 and params ≤ 4;
+   - states and counters only with scenarios; a sequence has no scenarios; a sim has 2–5 scenarios, `run` 0.5–9;
+   - steps `at` increasing, last ≤ 9000; `assert` non-empty;
+   - brackets nest or stay apart, never cross;
+   - every entity of a kind has the same vars, including x and y; rules assign only declared vars.
+5. **Note and entries** are required on every node and actor (Andrey 12-26), optional on edges and messages. Sim entities carry neither: the kit draws them as arrows no reader can open (frontend 12-26). Every entry, and every scenario `entry`, is a live id (a retired one names its live head).
+6. `href` is `#/topic?page=<id>` naming a live topic.
+
+**Left to the kit** (it refuses on load and the page shows "simulation unavailable", or the static fallback):
+- expressions and the names inside them;
+- layout capacity;
+- invariants, and whether asserts hold at run time.
+
+**Reads.** All of these are additive: on a v3 page they are empty or null.
+- `GET /view/pages`: each page slot adds:
+  - `section_stale: [[{cite, now, area}]]`, one list per section. A section's cites, part entries and scenario entries are checked.
+  - `removed_links: [id]`: links, `deeper` or hrefs to a topic that is no longer live. A page with any is stale and replanned.
+  - `backlinks: [{from, why}]`: every page pointing here by link (with its why), `deeper` or node href (why null).
+- `GET /view/overview`:
+  - `slices[]` and `topics[]` add `shape` (3, 4, or null when not generated);
+  - `topics[]` adds `question` (the lead question), `backlinks` (count of distinct linking pages) and `removed_links`;
+  - `status.same_visual_kinds` lists groups of pages whose sections use the same sequence of visual kinds (C17). Reported, never refused.
+- `scope` (from a page claim) adds:
+  - `topics: [{id, kind, title, question}]`: what the page may link to;
+  - `visual_kinds: {page: [kind]}`: what the other pages already use.
+
+**Topic ids** (define_view_topic): an id is a link target, so a retired id is never reused, and a custom id never equals a slice name.
 
 ## 4. Reading authored slots
 - `GET /view/pages?as_of=N`: every slot as of generation N (default latest), each as `{n, value, stale: [{cite, now, area}]}`. A cite counts as stale if it was superseded after slot generation `n` wrote it, i.e. it is retired now. `now` = its live successor; `area` = that successor's slice, or `"project"`.

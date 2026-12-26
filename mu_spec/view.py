@@ -9,9 +9,12 @@ an over-size field -- never a judgement of whether the page is any good.
 
 from __future__ import annotations
 
+import json
+import re
 import time
 from typing import Any, Callable
 
+from mu_spec import kit_spec
 from mu_spec.body import ID_RE, quoted
 from mu_spec.graph import Graph
 from mu_spec.identifiers import (
@@ -74,12 +77,15 @@ def _live_head(graph: Graph, ident):
 
 
 def _cites(value: Any) -> list[str]:
-    """Every cite anywhere in a slot value."""
+    """Every cite anywhere in a slot value: `cites` lists, and in a v4
+    visual the parts' `entries` lists and each scenario's `entry`."""
     out: list[str] = []
     if isinstance(value, dict):
         for key, inner in value.items():
-            if key == "cites" and isinstance(inner, list):
+            if key in ("cites", "entries") and isinstance(inner, list):
                 out.extend(str(c) for c in inner)
+            elif key == "entry" and isinstance(inner, str):
+                out.append(inner)
             else:
                 out.extend(_cites(inner))
     elif isinstance(value, list):
@@ -194,6 +200,14 @@ def define_topic(store: ProjectStore, project: str, body: dict,
             raise ViewError(f"no live topic {tid!r}")
         store.append_view(project, TOPICS, {"id": tid, "retired": True, "at": now_fn()})
         return {"project": project, "id": tid, "retired": True}
+    # v4: a topic id is a link target (`#/topic?page=<id>`), so it is never
+    # reused once retired and never shadows a slice's own topic. Ids re-made
+    # before this rule keep serving.
+    if tid in manifest.slices:
+        raise ViewError(f"'id': {tid!r} is a slice; a slice's topic is its own page")
+    if tid not in _topic_defs(store, project) and any(
+            line["id"] == tid and line.get("retired") for line in store.read_view(project, TOPICS)):
+        raise ViewError(f"'id': {tid!r} was retired; a topic id is never reused")
     chk = _Check(graph, manifest)
     chk.fields("topic", body, ("id", "title", "line", "entries"), ("slice", "retire"))
     chk.text("topic.title", body["title"], CAPS["topic_title"])
@@ -233,10 +247,21 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
     order = [s for s in index.get("order", []) if s in members]
     order += [s for s in manifest.slices if s not in order]
 
+    targets = _live_targets(store, project, graph, manifest)
+    back = _backlinks(slots)
     stale_pages = 0
     for slot in slots.values():
-        if _stale(graph, manifest, slot["value"]):
+        if _stale(graph, manifest, slot["value"]) or _removed_links(slot["value"], targets):
             stale_pages += 1
+
+    def v4(page: Any) -> dict:
+        """The v4 facts of a page: its shape (3 or 4, null when none) and
+        its lead question (null on a v3 page)."""
+        if not page:
+            return {"shape": None, "question": None}
+        if "sections" in page:
+            return {"shape": 4, "question": (page.get("lead") or {}).get("question")}
+        return {"shape": 3, "question": None}
 
     slices = []
     for name in order:
@@ -251,8 +276,10 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
             "line": line["text"] if line else None,
             # `page`: "topic" (the slice's topic page, 12-23), "legacy" (the
             # v3 slice shape, still served) or null (not generated).
-            "page": None if page is None else ("topic" if "blocks" in page else "legacy"),
-            "explained": None if page is None or "blocks" in page else {
+            "page": None if page is None else (
+                "topic" if "blocks" in page or "sections" in page else "legacy"),
+            "shape": v4(page)["shape"],
+            "explained": None if page is None or "blocks" in page or "sections" in page else {
                 "data_flow": bool(page.get("data_flow")), "info_flow": bool(page.get("info_flow")),
                 "gates": bool(page.get("gates"))},
             "stale": _stale(graph, manifest, [line, page]),
@@ -268,7 +295,9 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
         topics.append({"id": s["name"], "page": f"slice:{s['name']}", "kind": "slice",
                        "title": s["name"], "line": s["line"], "slice": s["name"],
                        "illustration": bool(page.get("illustration")),
-                       "touches": [s["name"]], "stale": s["stale"]})
+                       "touches": [s["name"]], "stale": s["stale"], **v4(page),
+                       "backlinks": len({x["from"] for x in back.get(s["name"], [])}),
+                       "removed_links": _removed_links(page, targets)})
     for t in _topic_defs(store, project).values():
         page = slots.get(f"topic:{t['id']}", {}).get("value") or {}
         touched = sorted({_area(graph, manifest, i) for i in _topic_scope(graph, t, page)}
@@ -276,7 +305,17 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
         topics.append({"id": t["id"], "page": f"topic:{t['id']}", "kind": t["kind"],
                        "title": t["title"], "line": t["line"], "slice": t["slice"],
                        "illustration": bool(page.get("illustration")), "touches": touched,
-                       "stale": _stale(graph, manifest, page)})
+                       "stale": _stale(graph, manifest, page), **v4(page),
+                       "backlinks": len({x["from"] for x in back.get(t["id"], [])}),
+                       "removed_links": _removed_links(page, targets)})
+    # C17, reported and never refused (no metric gates): pages whose visual
+    # kinds run in the same sequence.
+    by_kinds: dict[tuple, list[str]] = {}
+    for name, s in slots.items():
+        kinds = _visual_kinds(s["value"])
+        if kinds and _page_id(name):
+            by_kinds.setdefault(tuple(kinds), []).append(_page_id(name))
+    same_kinds = sorted(sorted(ids) for ids in by_kinds.values() if len(ids) > 1)
 
     gens = _generations(store, project)
     mark = _read_mark(store, project)
@@ -294,7 +333,8 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
                    "clean": gate_report.get("clean"), "findings": len(findings),
                    "cosmetic": len(gate_report.get("cosmetic", [])), "by_kind": by_kind,
                    "unserved": by_kind.get("unserved", 0), "unassigned_tests": unassigned_tests,
-                   "waiting": waiting, "stale_pages": stale_pages},
+                   "waiting": waiting, "stale_pages": stale_pages,
+                   "same_visual_kinds": same_kinds},
         "layers": layers,
         "intent_entries": [{"id": str(e.id), "title": e.display_title}
                            for e in graph.entries() if e.id.layer == INTENT],
@@ -364,6 +404,12 @@ def _plan(store: ProjectStore, project: str, events) -> tuple[list[dict], int]:
     since = max((r["log_seq"] for r in runs.values()), default=None)
     changed = _changed_since(events, project, since) if since is not None else None
     slots = _latest_slots(store, project)
+    targets = _live_targets(store, project, graph, manifest)
+
+    def outdated(page) -> bool:
+        return bool(_stale(graph, manifest, page["value"])
+                    or _removed_links(page["value"], targets))
+
     items = [{"id": "slots", "kind": "slots", "target": None}]
     for name, entries in _live_slice_entries(graph, manifest).items():
         if not entries:
@@ -371,13 +417,13 @@ def _plan(store: ProjectStore, project: str, events) -> tuple[list[dict], int]:
         page = slots.get(f"slice:{name}")
         moved = changed is None or any(
             _area(graph, manifest, _live_head(graph, i)) == name for i in changed)
-        if page is None or moved or _stale(graph, manifest, page["value"]):
+        if page is None or moved or outdated(page):
             items.append({"id": f"slice:{name}", "kind": "slice", "target": name})
     for t in _topic_defs(store, project).values():
         page = slots.get(f"topic:{t['id']}")
         scope = _topic_scope(graph, t, page["value"] if page else None)
         moved = changed is not None and any(_live_head(graph, i) in scope for i in changed)
-        if page is None or moved or _stale(graph, manifest, page["value"]):
+        if page is None or moved or outdated(page):
             items.append({"id": f"topic:{t['id']}", "kind": "topic", "target": t["id"]})
     return items, events._last_seq()
 
@@ -501,6 +547,24 @@ def scope(store: ProjectStore, project: str, run_id: str, item_id: str, events) 
         in_scope = None
         extra = {"topic": listed}
 
+    if item["kind"] != "slots":
+        # v4: what a page may link to (checked at write) and the visual kinds
+        # every other page already uses (C17: no two pages alike).
+        members = _live_slice_entries(graph, manifest)
+        topics = [{"id": s, "kind": "slice", "title": s,
+                   "question": ((slots.get(f"slice:{s}") or {}).get("value") or {})
+                   .get("lead", {}).get("question")}
+                  for s, e in members.items() if e]
+        topics += [{"id": t["id"], "kind": t["kind"], "title": t["title"],
+                    "question": ((slots.get(f"topic:{t['id']}") or {}).get("value") or {})
+                    .get("lead", {}).get("question")}
+                   for t in _topic_defs(store, project).values()]
+        extra["topics"] = [t for t in topics if f"{'slice' if t['kind'] == 'slice' else 'topic'}:"
+                           f"{t['id']}" != item_id]
+        extra["visual_kinds"] = {
+            _page_id(n): k for n, s in slots.items()
+            if n != item_id and _page_id(n) and (k := _visual_kinds(s["value"]))}
+
     read: dict[str, list[str]] = {}
     for i in ids:
         read.setdefault(i.layer, []).append(str(i))
@@ -607,7 +671,8 @@ class _Check:
         return n
 
 
-def _check_slot(chk: _Check, name: str, value: Any, topic_ids: set[str], first: bool):
+def _check_slot(chk: _Check, name: str, value: Any, topic_ids: set[str], first: bool,
+                targets: frozenset = frozenset()):
     w = f"slots.{name}"
     if name == "intent":
         chk.fields(w, value, ("headline", "body", "cites"))
@@ -645,12 +710,12 @@ def _check_slot(chk: _Check, name: str, value: Any, topic_ids: set[str], first: 
         # shape still serve; new writes use this one.
         if name[len("slice:"):] not in chk.manifest.slices:
             chk.fail(w, f"{name[len('slice:'):]!r} is not a slice")
-        _check_topic_page(chk, w, value)
+        _check_page(chk, w, value, topic_ids, targets, name[len("slice:"):])
     elif name.startswith("topic:"):
         if name[len("topic:"):] not in topic_ids:
             chk.fail(w, f"topic {name[len('topic:'):]!r} is not a defined topic; a custom "
                         "topic is created on request with define_view_topic")
-        _check_topic_page(chk, w, value)
+        _check_page(chk, w, value, topic_ids, targets, name[len("topic:"):])
     else:
         chk.fail(w, "unknown slot; slots are intent, changes, slice_index, slice:<name>, "
                     "topic:<id>")
@@ -689,6 +754,178 @@ def _check_topic_page(chk: _Check, w: str, value: Any):
         chk.text(f"{w}.illustration.controls", ill["controls"], CAPS["controls"])
 
 
+def _check_page(chk: _Check, w: str, value: Any, topic_ids, targets, self_id: str):
+    """v4 (a lead and sections) by its keys; everything else is v3, which
+    stays accepted so the live sessions keep working until their prompts
+    move to v4 (the back-compat rule)."""
+    if isinstance(value, dict) and "sections" in value:
+        _check_topic_page_v4(chk, w, value, set(topic_ids), set(targets), self_id)
+    else:
+        _check_topic_page(chk, w, value)
+
+
+# Andrey 12-26, provisional: "test your caps first".
+V4_CAPS = {"lead_question": 240, "lead_answer": 240, "section_question": 120,
+           "caption": 360, "caption_sentences": 3, "details": 1500, "why": 160,
+           "reason": 160, "sections": 8, "links": 12, "visual": 24000}
+
+
+def _sentences(text: str) -> int:
+    return len([p for p in re.split(r"(?<=[.!?])\s+", text.strip()) if p])
+
+
+def _question(chk: _Check, where: str, value: Any, cap: int):
+    chk.text(where, value, cap)
+    if not value.rstrip().endswith("?"):
+        chk.fail(where, "a question must end in '?'")
+    if _sentences(value) != 1:
+        chk.fail(where, "a question is one sentence")
+
+
+def _check_topic_page_v4(chk: _Check, w: str, value: dict, custom: set, targets: set,
+                         self_id: str):
+    chk.fields(w, value, ("lead", "sections"), ("links",))
+    lead = value["lead"]
+    chk.fields(f"{w}.lead", lead, ("question", "answer", "cites"))
+    _question(chk, f"{w}.lead.question", lead["question"], V4_CAPS["lead_question"])
+    chk.text(f"{w}.lead.answer", lead["answer"], V4_CAPS["lead_answer"])
+    if _sentences(lead["answer"]) != 1:
+        chk.fail(f"{w}.lead.answer", "the answer is one sentence")
+    chk.cites(f"{w}.lead.cites", lead["cites"])
+
+    def entry_ok(ident: str):
+        try:
+            chk.cites("", [ident])
+        except ViewError as exc:
+            return str(exc).lstrip(": ")
+        return None
+
+    sections = value["sections"]
+    if not isinstance(sections, list) or not 1 <= len(sections) <= V4_CAPS["sections"]:
+        chk.fail(f"{w}.sections", f"must be a list of 1-{V4_CAPS['sections']} sections")
+    bare = 0
+    for i, s in enumerate(sections):
+        sw = f"{w}.sections[{i}]"
+        chk.fields(sw, s, ("question", "caption", "cites"),
+                   ("details", "visual", "fallback", "deeper", "noVisual"))
+        _question(chk, f"{sw}.question", s["question"], V4_CAPS["section_question"])
+        chk.text(f"{sw}.caption", s["caption"], V4_CAPS["caption"])
+        if _sentences(s["caption"]) > V4_CAPS["caption_sentences"]:
+            chk.fail(f"{sw}.caption", f"at most {V4_CAPS['caption_sentences']} sentences")
+        chk.cites(f"{sw}.cites", s["cites"])
+        if "details" in s:  # optional: some sections need no fold (frontend 12-26)
+            chk.text(f"{sw}.details", s["details"], V4_CAPS["details"])
+        if ("visual" in s) == ("noVisual" in s):
+            chk.fail(sw, "needs exactly one of 'visual' or 'noVisual'")
+        if "noVisual" in s:
+            bare += 1
+            chk.fields(f"{sw}.noVisual", s["noVisual"], ("reason",))
+            chk.text(f"{sw}.noVisual.reason", s["noVisual"]["reason"], V4_CAPS["reason"])
+            if "fallback" in s:
+                chk.fail(f"{sw}.fallback", "a fallback stands in for a visual; this section has none")
+        else:
+            for key in ("visual", "fallback"):
+                if key not in s:
+                    continue
+                size = len(json.dumps(s[key], ensure_ascii=False))
+                if size > V4_CAPS["visual"]:
+                    chk.fail(f"{sw}.{key}", f"{size} chars, over the cap of {V4_CAPS['visual']}")
+                try:
+                    kit_spec.check(s[key], f"{sw}.{key}", entry_ok, targets.__contains__,
+                                   static_only=key == "fallback")
+                except kit_spec.KitSpecError as exc:
+                    raise ViewError(str(exc)) from exc
+            if s["visual"].get("mode") == "sim" and "fallback" not in s:
+                chk.fail(sw, "a simulation needs a static fallback (a static diagram)")
+        if "deeper" in s and (s["deeper"] not in custom or s["deeper"] == self_id):
+            chk.fail(f"{sw}.deeper", f"{s['deeper']!r} is not another custom topic; define it "
+                                     "first with define_view_topic")
+    if bare * 5 > len(sections):
+        chk.fail(f"{w}.sections", "at most 1 in 5 sections may have no visual")
+
+    links = value.get("links", [])
+    if not isinstance(links, list) or len(links) > V4_CAPS["links"]:
+        chk.fail(f"{w}.links", f"must be a list of at most {V4_CAPS['links']} links")
+    for i, link in enumerate(links):
+        lw = f"{w}.links[{i}]"
+        chk.fields(lw, link, ("target", "why"))
+        if link["target"] not in targets or link["target"] == self_id:
+            chk.fail(f"{lw}.target", f"no topic {link['target']!r} to link to")
+        chk.text(f"{lw}.why", link["why"], V4_CAPS["why"])
+
+
+# -- v4 reads: what links point where, and what moved under a page -------------
+
+
+def _page_id(slot: str) -> str | None:
+    for prefix in ("slice:", "topic:"):
+        if slot.startswith(prefix):
+            return slot[len(prefix):]
+    return None
+
+
+def _out_links(value: Any) -> list[tuple[str, str | None]]:
+    """(target, why) for every forward pointer of a v4 page: its links, each
+    section's `deeper`, and node hrefs (a node with its own topic)."""
+    if not isinstance(value, dict) or "sections" not in value:
+        return []
+    out = [(lk["target"], lk.get("why")) for lk in value.get("links") or []]
+    for s in value["sections"]:
+        if s.get("deeper"):
+            out.append((s["deeper"], None))
+        for key in ("visual", "fallback"):
+            for node in (s.get(key) or {}).get("nodes") or []:
+                m = kit_spec.HREF.match(node.get("href") or "")
+                if m:
+                    out.append((m.group(1), None))
+    return out
+
+
+def _live_targets(store: ProjectStore, project: str, graph: Graph, manifest: Manifest) -> set:
+    members = _live_slice_entries(graph, manifest)
+    return {s for s, e in members.items() if e} | set(_topic_defs(store, project))
+
+
+def _backlinks(slots: dict) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    for name, s in slots.items():
+        src = _page_id(name)
+        if src is None:
+            continue
+        seen = set()
+        for target, why in _out_links(s["value"]):
+            if target != src and (target, why) not in seen:
+                seen.add((target, why))
+                out.setdefault(target, []).append({"from": src, "why": why})
+    return out
+
+
+def _removed_links(value: Any, targets: set) -> list[str]:
+    return sorted({t for t, _ in _out_links(value) if t not in targets})
+
+
+def _section_stale(graph: Graph, manifest: Manifest, value: Any) -> list[list[dict]] | None:
+    if not isinstance(value, dict) or "sections" not in value:
+        return None
+    return [_stale(graph, manifest, s) for s in value["sections"]]
+
+
+def _visual_kinds(value: Any) -> list[str] | None:
+    """The sequence of visual kinds down a v4 page (C17: no two pages alike)."""
+    if not isinstance(value, dict) or "sections" not in value:
+        return None
+    out = []
+    for s in value["sections"]:
+        v = s.get("visual")
+        if not v:
+            out.append("none")
+        elif v.get("mode") == "diagram":
+            out.append("dynamic" if v.get("scenarios") else "diagram")
+        else:
+            out.append(v.get("mode"))
+    return out
+
+
 # The slots session no longer names topics (Andrey 12-23: custom topics only
 # on request). A `topics` slot stored before that still serves.
 SLOTS_ITEM_MAY_WRITE = ("intent", "changes", "slice_index")
@@ -719,8 +956,9 @@ def submit_generation(store: ProjectStore, project: str, body: dict,
         topic_ids = set(_topic_defs(store, project))
         first = not any(r["n"] < run["n"] for r in runs.values())
         chk = _Check(graph, manifest)
+        targets = frozenset(_live_targets(store, project, graph, manifest))
         for name in slots:
-            _check_slot(chk, name, slots[name], topic_ids, first=first)
+            _check_slot(chk, name, slots[name], topic_ids, first=first, targets=targets)
         at = now_fn()
         store.append_view(project, GENERATIONS, {"n": run["n"], "at": at, "run": run_id,
                                                  "item": item_id, "slots": slots})
@@ -767,9 +1005,19 @@ def pages(store: ProjectStore, project: str, as_of: Any = None) -> dict:
         except (TypeError, ValueError) as exc:
             raise ViewError("'as_of' must be a generation number") from exc
     slots = _latest_slots(store, project, n)
-    return {"project": project, "as_of": n,
-            "slots": {name: {**s, "stale": _stale(graph, manifest, s["value"])}
-                      for name, s in slots.items()}}
+    targets = _live_targets(store, project, graph, manifest)
+    back = _backlinks(slots)
+    out = {}
+    for name, s in slots.items():
+        rec = {**s, "stale": _stale(graph, manifest, s["value"])}
+        pid = _page_id(name)
+        if pid is not None:
+            # v4 reads (contract §3b); empty or null on a v3 page.
+            rec["section_stale"] = _section_stale(graph, manifest, s["value"])
+            rec["removed_links"] = _removed_links(s["value"], targets)
+            rec["backlinks"] = back.get(pid, [])
+        out[name] = rec
+    return {"project": project, "as_of": n, "slots": out}
 
 
 def _change_scope(graph: Graph, manifest: Manifest, cites: list[str]) -> dict:
