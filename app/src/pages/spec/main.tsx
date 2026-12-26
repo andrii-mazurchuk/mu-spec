@@ -42,6 +42,7 @@ export default function Main() {
   const unread = gens.reduce((n, g) => n + g.changes.length, 0)
   const entries = v.slices.reduce((n, s) => n + s.entries, 0)
   const staleSlice = v.slices.find(s => s.stale)
+  const own = v.topics.filter(t => t.kind !== "slice") // slice topics open from the slices; the topics panel lists the rest
   const markRead = async () => {
     if (l.review) return setRead(true)
     const r = await writeView.markRead(v.project, v.generated!.n)
@@ -77,10 +78,10 @@ export default function Main() {
           : empty || !v.intent ? <><p className="m-0 text-muted-foreground">not generated yet: the intent layer word for word, until the first generation writes the presentation</p><IntentList entries={v.intentEntries} href={HREF.cite} /></>
           : <IntentPresentation text={v.intent} citeHref={HREF.cite} readHref={HREF.readIntent} versionsHref={first ? undefined : HREF.version("intent")} stale={v.intentStale} />}
       </Panel>
-      <Panel title="Topics" sub={waiting ? undefined : `${v.topics.length} · quick access`} block="topics">
+      <Panel title="Topics" sub={waiting ? undefined : `${own.length} · quick access`} block="topics">
         {none ? NONE : loading || waiting ? <StateBlock state="loading" message="" /> : empty ? <p className="m-0 text-muted-foreground">not generated yet</p>
-          : !v.topics.length ? <TopicList topics={[]} href={HREF.topic} sliceHref={HREF.sliceByName} />
-          : <><PageHub entries={v.topics.map(t => ({ group: t.illustration ? "Topic · illustration" : "Topic", label: t.title, href: HREF.topic(t.id), note: t.line }))} /><p className="m-0 text-xs"><a href={HREF.topics}>All topics →</a></p></>}
+          : !own.length ? <TopicList topics={[]} href={HREF.topic} sliceHref={HREF.sliceByName} />
+          : <><PageHub entries={own.map(t => ({ group: t.kind === "custom" ? `Topic · under ${t.slice ?? "the project"}` : t.illustration ? "Topic · illustration" : "Topic", label: t.title, href: HREF.topic(t.id), note: t.line }))} /><p className="m-0 text-xs"><a href={HREF.topics}>All topics →</a></p></>}
       </Panel>
       <Panel title="Slices" sub={waiting ? undefined : `${v.slices.length}, in the order data flows`} block="slices">
         {none ? NONE : loading || waiting ? <StateBlock state="loading" message="" /> : <SliceIndex slices={v.slices} href={HREF.slice} generated={!empty} sumHref={HREF.slices} />}
