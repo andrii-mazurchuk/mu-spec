@@ -120,8 +120,8 @@ def test_the_kit_examples_pass():
 
 def test_static_only_refuses_anything_that_moves_or_is_not_a_diagram():
     ok(STATIC, static_only=True)
-    bad(DYNAMIC, "static diagram", static_only=True)
-    bad(SEQUENCE, "static diagram", static_only=True)
+    bad(DYNAMIC, "must be static", static_only=True)
+    bad(SEQUENCE, "must be static", static_only=True)
 
 
 @pytest.mark.parametrize("fn, needle", [
@@ -185,6 +185,67 @@ def test_sequence_refusals(fn, needle):
 def test_nested_brackets_are_fine():
     ok(mut(SEQUENCE, lambda s: s["groups"].append(
         {"id": "outer", "label": "outer", "first": "req", "last": "ok", "hue": "slice-1"})))
+
+
+SCENE = {
+    "mode": "scene", "title": "A node and its units", "grid": {"w": 6, "d": 4},
+    "platforms": [{"id": "gw", "label": "Gateway", "x": 0, "y": 0, "w": 6, "d": 3, "thickness": "thin",
+                   "hue": "slice-1", "note": "The base every unit sits on.", "entries": ["S-01"]}],
+    "blocks": [
+        {"id": "u1", "label": "pu", "on": "gw", "x": 1, "y": 1, "shape": "box", "size": "m",
+         "hue": "slice-2", "state": "up", "note": "A unit.", "entries": ["S-02"]},
+        {"id": "u2", "label": "mu-spec", "on": "gw", "x": 3, "y": 1, "shape": "stack", "size": "l",
+         "hue": "slice-3", "state": "up", "note": "Another unit.", "entries": ["S-02"], "hidden": True},
+        {"id": "op", "label": "Operator", "x": 5, "y": 3, "shape": "slab", "size": "s",
+         "hue": "teal", "note": "Starts the node.", "entries": ["B-01"]},
+    ],
+    "links": [{"id": "l1", "from": "op", "to": "u1", "label": "starts"}],
+    "states": {"up": {"text": "running", "tone": "ok"}, "down": {"text": "crashed", "tone": "down"}},
+    "counters": [{"id": "restarts", "label": "restarts", "value": 0}],
+    "scenarios": [{"id": "crash", "label": "A unit crashes", "entry": "S-01", "expect": "it is restarted",
+                   "steps": [{"at": 0, "add": ["u2"], "say": "A unit joins."},
+                             {"at": 900, "set": {"u1": "down"}, "pulse": ["u1"]},
+                             {"at": 1800, "set": {"u1": "up"}, "count": {"restarts": 1},
+                              "send": "l1", "move": {"op": [4, 3]}}],
+                   "assert": {"states": {"u1": "up"}, "present": ["u2"], "counters": {"restarts": 1}}}],
+}
+
+
+def test_a_scene_passes():
+    ok(SCENE)
+    still = mut(SCENE, lambda s: [s.pop(k) for k in ("scenarios", "states", "counters")]
+                and [b.pop("state", None) for b in s["blocks"]])
+    ok(still)
+
+
+@pytest.mark.parametrize("fn, needle", [
+    (lambda s: s.update(grid={"w": 9, "d": 4}), "grid"),
+    (lambda s: s["blocks"][0].update(on="nowhere"), "platform 'nowhere'"),
+    (lambda s: s["blocks"][0].update(x=6), "inside the grid"),
+    (lambda s: s["blocks"][2].update(x=1, y=1, on="gw"), "one block per cell"),
+    (lambda s: s["blocks"][0].update(y=3), "inside its platform"),
+    (lambda s: s["blocks"][0].update(shape="sphere"), "shape"),
+    (lambda s: s["blocks"][0].update(size="xl"), "size"),
+    (lambda s: s["blocks"][0].pop("note"), "missing ['note']"),
+    (lambda s: s["blocks"][0].update(label="x" * 19), "label"),
+    (lambda s: s["platforms"].append({**s["platforms"][0], "id": "gw2"}), "overlap"),
+    (lambda s: s["platforms"][0].update(thickness="thick"), "thickness"),
+    (lambda s: s["links"][0].update(to="ghost"), "'ghost'"),
+    (lambda s: s["scenarios"][0]["steps"][0].update(add=["ghost"]), "'ghost'"),
+    (lambda s: s["scenarios"][0]["steps"][2].update(move={"op": [9, 9]}), "inside the grid"),
+    (lambda s: s["scenarios"][0]["steps"][1].update(set={"u1": "lost"}), "state 'lost'"),
+    (lambda s: s["scenarios"][0].update(**{"assert": {}}), "assert"),
+    (lambda s: s["scenarios"][0]["assert"].update(absent=["ghost"]), "'ghost'"),
+])
+def test_scene_refusals(fn, needle):
+    bad(mut(SCENE, fn), needle)
+
+
+def test_a_scene_may_be_a_fallback_only_when_still():
+    still = mut(SCENE, lambda s: [s.pop(k) for k in ("scenarios", "states", "counters")]
+                and [b.pop("state", None) for b in s["blocks"]])
+    ok(still, static_only=True)
+    bad(SCENE, "static", static_only=True)
 
 
 @pytest.mark.parametrize("fn, needle", [

@@ -297,6 +297,7 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
                        "title": s["name"], "line": s["line"], "slice": s["name"],
                        "illustration": bool(page.get("illustration")),
                        "touches": [s["name"]], "stale": s["stale"], **v4(page),
+                       "coverage": _coverage(graph, manifest, s["name"], page),
                        "backlinks": len({x["from"] for x in back.get(s["name"], [])}),
                        "removed_links": _removed_links(page, targets)})
     for t in _topic_defs(store, project).values():
@@ -566,6 +567,9 @@ def scope(store: ProjectStore, project: str, run_id: str, item_id: str, events) 
         extra["topics"] = [t for t in topics if f"{'slice' if t['kind'] == 'slice' else 'topic'}:"
                            f"{t['id']}" != item_id]
         extra["glossary"] = (slots.get("glossary") or {}).get("value") or []
+        if item["kind"] == "slice":
+            # v5: the slice's B and A entries its current page does not yet explain.
+            extra["uncovered"] = _coverage(graph, manifest, item["target"], page)["missing"]
         extra["visual_kinds"] = {
             _page_id(n): k for n, s in slots.items()
             if n != item_id and _page_id(n) and (k := _visual_kinds(s["value"]))}
@@ -791,7 +795,8 @@ def _check_page(chk: _Check, w: str, value: Any, topic_ids, targets, self_id: st
 # Andrey 12-26, provisional: "test your caps first".
 V4_CAPS = {"lead_question": 240, "lead_answer": 240, "section_question": 120,
            "caption": 360, "caption_sentences": 3, "details": 1500, "why": 160,
-           "reason": 160, "sections": 8, "links": 12, "visual": 24000}
+           "reason": 160, "sections": 12, "links": 12, "visual": 24000,
+           "intro_body": 1200, "intro_paras": 5}  # v5 (12-26): intro; sections 8 -> 12
 
 
 def _sentences(text: str) -> int:
@@ -808,7 +813,7 @@ def _question(chk: _Check, where: str, value: Any, cap: int):
 
 def _check_topic_page_v4(chk: _Check, w: str, value: dict, custom: set, targets: set,
                          self_id: str):
-    chk.fields(w, value, ("lead", "sections"), ("links",))
+    chk.fields(w, value, ("lead", "sections"), ("links", "intro"))
     lead = value["lead"]
     chk.fields(f"{w}.lead", lead, ("question", "answer", "cites"))
     _question(chk, f"{w}.lead.question", lead["question"], V4_CAPS["lead_question"])
@@ -823,6 +828,26 @@ def _check_topic_page_v4(chk: _Check, w: str, value: dict, custom: set, targets:
         except ViewError as exc:
             return str(exc).lstrip(": ")
         return None
+
+    if "intro" in value:
+        # v5 (Andrey 12-26): the problem first, in a few short paragraphs, with one
+        # picture of it. Any visual kind but a simulation (it has no place to fall back).
+        intro = value["intro"]
+        chk.fields(f"{w}.intro", intro, ("body", "cites"), ("visual",))
+        if not isinstance(intro["body"], list) or not 1 <= len(intro["body"]) <= V4_CAPS["intro_paras"]:
+            chk.fail(f"{w}.intro.body", f"must be a list of 1-{V4_CAPS['intro_paras']} paragraphs")
+        chk.paras(f"{w}.intro.body", intro["body"], V4_CAPS["intro_body"])
+        chk.cites(f"{w}.intro.cites", intro["cites"])
+        if "visual" in intro:
+            if isinstance(intro["visual"], dict) and intro["visual"].get("mode") == "sim":
+                chk.fail(f"{w}.intro.visual", "the intro's picture may be any kind but a simulation")
+            size = len(json.dumps(intro["visual"], ensure_ascii=False))
+            if size > V4_CAPS["visual"]:
+                chk.fail(f"{w}.intro.visual", f"{size} chars, over the cap of {V4_CAPS['visual']}")
+            try:
+                kit_spec.check(intro["visual"], f"{w}.intro.visual", entry_ok, targets.__contains__)
+            except kit_spec.KitSpecError as exc:
+                raise ViewError(str(exc)) from exc
 
     sections = value["sections"]
     if not isinstance(sections, list) or not 1 <= len(sections) <= V4_CAPS["sections"]:
@@ -932,6 +957,26 @@ def _section_stale(graph: Graph, manifest: Manifest, value: Any) -> list[list[di
     if not isinstance(value, dict) or "sections" not in value:
         return None
     return [_stale(graph, manifest, s) for s in value["sections"]]
+
+
+def _coverage(graph: Graph, manifest: Manifest, slice_name: str, page: Any) -> dict:
+    """Which of a slice's live B and A entries its page cites (v5, Andrey 12-26).
+    Reported, never a gate: a page that explains less is still a page."""
+    cited = set()
+    for c in _cites(page):
+        try:
+            cited.add(_live_head(graph, parse(c)))
+        except InvalidIdentifier:
+            continue
+    members = [e.id for e in _live_slice_entries(graph, manifest).get(slice_name, [])]
+    out: dict = {}
+    missing = []
+    for key, layer in (("behaviour", BEHAVIOUR), ("architecture", ARCHITECTURE)):
+        ids = [i for i in members if i.layer == layer]
+        out[key] = {"cited": sum(1 for i in ids if i in cited), "total": len(ids)}
+        missing += [i for i in ids if i not in cited]
+    out["missing"] = [str(i) for i in sorted(missing, key=sort_key)]
+    return out
 
 
 def _visual_kinds(value: Any) -> list[str] | None:

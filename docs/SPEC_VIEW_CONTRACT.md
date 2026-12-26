@@ -206,6 +206,30 @@ link    = {target: <topic id>, why}
 
 **Topic ids** (define_view_topic): an id is a link target, so a retired id is never reused, and a custom id never equals a slice name.
 
+## 3c. Topic page v5 (Andrey 12-26)
+
+The changes are additive. Every v4 page stays valid.
+
+- **`intro`** (optional): `{body: [para], visual?: <kit spec>, cites}`.
+  - 1–5 paragraphs, ≤ 1200 chars in total.
+  - The problem first, then what the slice does about it.
+  - `visual`: any kit kind except `sim`, typically a `scene`. It's checked like every visual.
+  - The UI order is: title (the slice's name or the topic's title) → intro → lead question → sections.
+- **Sections:** 1–12 (was 1–8).
+- **Kit mode `scene`:** an isometric illustration. The kit owns the projection; the agent places things on a grid.
+  - `grid {w 1–8, d 1–6}`.
+  - `platforms` ≤ 4: `{id, label ≤24, x, y, w, d, thickness thin|low, hue, note, entries}`. Platforms lie inside the grid and never overlap.
+  - `blocks` 1–16: `{id, label ≤18, on?, x, y, shape box|slab|stack, size s|m|l, hue, state?, note, entries, href?, hidden?}`. A block sits inside the grid, and inside its platform when `on` is set; one block per cell.
+  - `links` ≤ 12: `{id, from, to, label ≤14, note?, entries?}`, joining blocks.
+  - `states` and `counters`: only with scenarios, as in dynamic diagrams.
+  - `scenarios` 0–5: `{id, label, entry, expect, steps, assert}`. A step is `{at, add?, remove?, set?, move?, pulse?, send?, count?, say?}`; `at` increases and the last is ≤ 9000. `move` targets lie inside the grid.
+  - `assert` is non-empty: `{states?, present?, absent?, counters?}`.
+  - A still scene (no scenarios) may serve as a fallback.
+  - Left to the kit: projection, room for labels, occlusion, and runtime asserts.
+- **Coverage, reported and never a gate:**
+  - `overview.topics[]` for a slice topic gains `coverage: {behaviour: {cited, total}, architecture: {cited, total}, missing: [ids]}`. These are the slice's live B and A entries that its page cites (any cite, part entry or scenario entry, at the live head).
+  - A slice page's `scope` gains `uncovered: [ids]`.
+
 ## 4. Reading authored slots
 - `GET /view/pages?as_of=N`: every slot as of generation N (default latest), each as `{n, value, stale: [{cite, now, area}]}`. A cite counts as stale if it was superseded after slot generation `n` wrote it, i.e. it is retired now. `now` = its live successor; `area` = that successor's slice, or `"project"`.
 - `GET /view/generations`: newest first, `[{n, at, covered, in_response_to, changes, read_at}]`.

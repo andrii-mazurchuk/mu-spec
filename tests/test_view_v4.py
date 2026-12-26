@@ -143,7 +143,7 @@ def test_a_simulation_needs_a_static_fallback(store, prompts):
 
 
 def test_the_fallback_is_static(store, prompts):
-    refused(store, prompts, page(sections=[section(fallback=SEQ)]), "static diagram")
+    refused(store, prompts, page(sections=[section(fallback=SEQ)]), "must be static")
 
 
 def test_a_kit_refusal_names_the_section_path(store, prompts):
@@ -296,6 +296,69 @@ def test_a_full_regenerate_plans_every_page_even_when_nothing_changed(store, pro
     status, full = call(store, prompts, "POST", "/projects/m/view/requests",
                         {"kind": "regenerate", "full": True})
     assert [i["id"] for i in full["items"]] == ["slots", "slice:listings", "topic:search-index"]
+
+
+# -- page v5 (Andrey 12-26): a problem-first intro, longer pages, coverage reported --
+
+
+INTRO = {"body": ["A marketplace has many sellers and buyers cannot see them all.",
+                  "Search gives every buyer one place to find the right seller."],
+         "visual": VISUAL, "cites": ["B-01"]}
+
+
+def test_a_page_may_open_with_an_intro_and_its_picture(store, prompts):
+    run = start(store, prompts)
+    status, out = write(store, prompts, run, "slice:listings", page(intro=INTRO))
+    assert status == 201, out
+    _, pg = call(store, prompts, "GET", "/projects/m/view/pages")
+    assert pg["slots"]["slice:listings"]["value"]["intro"]["body"][0].startswith("A marketplace")
+
+
+def test_the_intro_body_is_capped(store, prompts):
+    refused(store, prompts, page(intro={**INTRO, "body": ["x " * 700]}), "over the cap of 1200")
+
+
+def test_the_intro_visual_is_checked_like_any_visual(store, prompts):
+    bad = copy.deepcopy(VISUAL)
+    bad["nodes"][0]["entries"] = ["S-99"]
+    refused(store, prompts, page(intro={**INTRO, "visual": bad}), "intro.visual.nodes[0].entries")
+
+
+def test_a_page_may_have_up_to_twelve_sections(store, prompts):
+    run = start(store, prompts)
+    status, out = write(store, prompts, run, "slice:listings", page(sections=[section()] * 12))
+    assert status == 201, out
+
+
+def test_thirteen_sections_are_refused(store, prompts):
+    refused(store, prompts, page(sections=[section()] * 13), "1-12")
+
+
+def test_coverage_reports_the_slice_entries_a_page_explains(store, prompts):
+    run = start(store, prompts)
+    # cites B-01 (lead) and A-01 (section); S-01 only in the visual
+    assert write(store, prompts, run, "slice:listings", PAGE)[0] == 201
+    _, ov = call(store, prompts, "GET", "/projects/m/view/overview")
+    cov = next(t for t in ov["topics"] if t["id"] == "listings")["coverage"]
+    assert cov == {"behaviour": {"cited": 1, "total": 1}, "architecture": {"cited": 1, "total": 1},
+                   "missing": []}
+
+
+def test_a_page_session_sees_what_its_page_does_not_yet_explain(store, prompts):
+    run = start(store, prompts)
+    only_s = copy.deepcopy(VISUAL)
+    for n in only_s["nodes"]:
+        n["entries"] = ["S-01"]
+    lean = page(lead={"question": "How does search work?", "answer": "Through one index.",
+                      "cites": ["S-01"]}, sections=[section(cites=["S-01"], visual=only_s)])
+    assert write(store, prompts, run, "slice:listings", lean)[0] == 201
+    _, ov = call(store, prompts, "GET", "/projects/m/view/overview")
+    cov = next(t for t in ov["topics"] if t["id"] == "listings")["coverage"]
+    assert cov["missing"] == ["B-01", "A-01"]
+    rerun = regenerate(store, prompts)
+    del rerun
+    _, sc = call(store, prompts, "GET", "/projects/m/view/scope?run=vr-1&item=slice:listings")
+    assert sc["uncovered"] == ["B-01", "A-01"]
 
 
 def test_no_glossary_reads_as_null(store, prompts):

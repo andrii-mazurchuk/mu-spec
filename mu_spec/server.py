@@ -901,7 +901,8 @@ def _tools() -> list[dict[str, Any]]:
             "slots are explained, topics) with their stale marks, the latest "
             "generation, unread counts, the read mark and any pending "
             "regenerate request. Each slice and topic carries `shape` (3, 4 or "
-            "null); topics also `question`, `backlinks` and `removed_links`; "
+            "null); topics also `question`, `backlinks`, `removed_links` and, for a "
+            "slice, `coverage` {behaviour, architecture: {cited, total}, missing} (reported only); "
             "`status.same_visual_kinds` reports pages alike (never refused). "
             "Every number is computed on this call.",
             "GET", "/projects/{project}/view/overview", {"project": s}, ("project",),
@@ -984,7 +985,8 @@ def _tools() -> list[dict[str, Any]]:
             "rewrite). A page item also gets `topics` [{id, kind, title, "
             "question}] (what a v4 page may link to) and `visual_kinds` {page: "
             "[kind]} (the kinds other pages use; make yours differ), and `glossary` (the "
-            "project's core terms: use them, defined the same way). Read the "
+            "project's core terms: use them, defined the same way), and for a slice page "
+            "`uncovered` (its B and A entries the page does not yet explain). Read the "
             "ids with get_context (ids=..., detail as needed).",
             "GET", "/projects/{project}/view/scope",
             {"project": s, "run": s, "item": s}, ("project", "run", "item"),
@@ -1007,9 +1009,10 @@ def _tools() -> list[dict[str, Any]]:
             "'kit'): {lead:{question, answer, cites}, sections:[{question, "
             "caption, cites, details?, visual?:<kit spec>, fallback?:<static "
             "diagram>, noVisual?:{reason}, deeper?:<custom topic>}], links?:"
-            "[{target, why}]}. v4 caps: lead question 240 (one sentence, '?'), "
+            "[{target, why}], intro?:{body:[para] (1-5, <= 1200), visual?: any kit kind but sim, cites}} "
+            "(v5: the problem first; a slice page title is the slice name). v4 caps: lead question 240 (one sentence, '?'), "
             "answer 240 (one sentence), section question 120 ('?'), caption 360 "
-            "and <= 3 sentences, details 1500, why/reason 160, 1-8 sections, at "
+            "and <= 3 sentences, details 1500, why/reason 160, 1-12 sections, at "
             "most 1 in 5 without a visual, a sim needs a static fallback, note + "
             "entries on every node and actor, every entry live, href "
             "'#/topic?page=<id>' of a live topic. The older v3 shape is still "
