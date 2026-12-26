@@ -8,19 +8,36 @@ export type Part = { id: string; label: string; note?: string; entries: string[]
 
 // Tier-3 sandbox: framed() puts the frame's CSP (view.ts FRAME_CSP) first in every srcdoc; sandbox="allow-scripts" only.
 const W = 1000, H = 440, MIN = 0.6 // below MIN (a phone) the frame keeps MIN and scrolls sideways instead of shrinking
-export const srcdocOf = (spec: KitSpec, dark = true) =>
-  framed(`<!doctype html><html data-theme="${dark ? "dark" : "light"}"><head><meta charset="utf-8"></head><body><script type="application/json" id="sim">${JSON.stringify(spec).replace(/</g, "\\u003c")}</script><script>${kit}</script></body></html>`)
+const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c")
+export const srcdocOf = (spec: KitSpec, theme: Theme = { dark: true, tokens: {} }) =>
+  framed(`<!doctype html><html data-theme="${theme.dark ? "dark" : "light"}"><head><meta charset="utf-8"></head><body><script type="application/json" id="theme">${json({ scheme: theme.dark ? "dark" : "light", ...theme.tokens })}</script><script type="application/json" id="sim">${json(spec)}</script><script>${kit}</script></body></html>`)
 
-/** The page's theme (the node puts .dark on <html>); the frame is redrawn in it, so a diagram never sits dark on a light page. */
-function useDark() {
-  const get = () => document.documentElement.classList.contains("dark")
-  const [dark, setDark] = useState(get)
+// The kit's colour names -> the page's tokens. The tokens read the node's selected theme first, so the frame draws in
+// whatever theme the reader picked (Andrey 12-26: "inherit the selected coloring of the page"). The kit takes only plain
+// colour values and falls back to its own light/dark palettes for anything missing.
+const TOKENS: Record<string, string> = {
+  bg: "card", card: "card", card2: "secondary", track: "chart-track", fg: "foreground", soft: "muted-foreground", dim: "subtle",
+  rule: "border", line: "input", teal: "primary", ok: "status-ok", warn: "status-warn", down: "status-down", muted: "subtle",
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`slice-${i + 1}`, `slice-${i + 1}`])),
+}
+export type Theme = { dark: boolean; tokens: Record<string, string> }
+const readTheme = (): Theme => {
+  const cs = getComputedStyle(document.documentElement), tokens: Record<string, string> = {}
+  for (const [k, t] of Object.entries(TOKENS)) { const v = cs.getPropertyValue(`--${t}`).trim(); if (v) tokens[k] = v }
+  return { dark: document.documentElement.classList.contains("dark"), tokens }
+}
+/** The page's current theme; frames are redrawn when it changes (class, data-theme, inline style or a new stylesheet). */
+function useTheme() {
+  const [theme, setTheme] = useState(readTheme)
   useEffect(() => {
-    const mo = new MutationObserver(() => setDark(get()))
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] })
-    return () => mo.disconnect()
+    const on = () => setTheme(t => { const n = readTheme(); return JSON.stringify(n) === JSON.stringify(t) ? t : n })
+    const mo = new MutationObserver(on)
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme"] })
+    mo.observe(document.head, { childList: true, subtree: true, characterData: true })
+    const mq = matchMedia("(prefers-color-scheme: dark)"); mq.addEventListener("change", on)
+    return () => { mo.disconnect(); mq.removeEventListener("change", on) }
   }, [])
-  return dark
+  return theme
 }
 
 const TOPIC_HREF = /^#\/topic\?page=[a-z0-9-]{1,60}$/
@@ -53,8 +70,8 @@ function Frame({ spec, onMessage }: { spec: KitSpec; onMessage: (data: unknown) 
   cb.current = onMessage
   const [fit, setFit] = useState(1)
   const scale = Math.min(1, Math.max(MIN, fit)), scrolls = fit < MIN
-  const dark = useDark()
-  const doc = useMemo(() => srcdocOf(spec, dark), [spec, dark])
+  const theme = useTheme()
+  const doc = useMemo(() => srcdocOf(spec, theme), [spec, theme])
   useEffect(() => {
     const el = wrap.current!, ro = new ResizeObserver(() => setFit(el.clientWidth / W))
     ro.observe(el)
