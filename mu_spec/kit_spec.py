@@ -19,7 +19,7 @@ from typing import Any, Callable
 PALETTE = frozenset({"teal", "ok", "warn", "down", "muted", *(f"slice-{i}" for i in range(1, 11))})
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,23}$")
 HREF = re.compile(r"^#/topic\?page=([a-z0-9-]{1,60})$")
-MODES = ("diagram", "sequence", "sim")
+MODES = ("diagram", "sequence", "sim", "scene")  # scene: v5 (Andrey 12-26)
 
 
 class KitSpecError(ValueError):
@@ -135,10 +135,182 @@ def check(spec: Any, where: str, entry_ok: Callable[[str], "str | None"],
     mode = spec.get("mode") if isinstance(spec, dict) else None
     if mode not in MODES:
         k.fail(where, f"'mode' must be one of {', '.join(MODES)}")
-    if static_only and (mode != "diagram" or spec.get("scenarios")):
-        k.fail(where, "a fallback must be a static diagram: mode 'diagram' with no scenarios")
+    if static_only and (mode not in ("diagram", "scene") or spec.get("scenarios")):
+        k.fail(where, "a fallback must be static: a diagram or a scene with no scenarios")
     k.text(f"{where}.title", spec.get("title"), 60)
-    {"diagram": _diagram, "sequence": _sequence, "sim": _sim}[mode](k, where, spec)
+    {"diagram": _diagram, "sequence": _sequence, "sim": _sim, "scene": _scene}[mode](k, where, spec)
+
+
+def _scene(k: _K, w: str, s: dict):
+    """An isometric illustration (the frontend's kit mode, 12-26): platforms and
+    blocks on a small grid, links between blocks, optional scenarios. The kit owns
+    every coordinate it projects; here only cells, ids and caps are checked."""
+    k.obj(w, s, ("mode", "title", "grid", "blocks"),
+          ("platforms", "links", "states", "counters", "scenarios"))
+    g = k.obj(f"{w}.grid", s["grid"], ("w", "d"))
+    if not (isinstance(g["w"], int) and 1 <= g["w"] <= 8 and isinstance(g["d"], int) and 1 <= g["d"] <= 6):
+        k.fail(f"{w}.grid", "grid is {w: 1-8, d: 1-6} cells")
+    gw, gd = g["w"], g["d"]
+
+    def cell(where, x, y):
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (x, y)) \
+                or not (0 <= x < gw and 0 <= y < gd):
+            k.fail(where, f"cell ({x}, {y}) is not inside the grid {gw}x{gd}")
+
+    scenarios = k.lst(f"{w}.scenarios", s.get("scenarios", []), 0, 5)
+    if not scenarios:
+        for key in ("states", "counters"):
+            if key in s:
+                k.fail(f"{w}.{key}", "only with scenarios")
+    states = s.get("states", {})
+    if not isinstance(states, dict):
+        k.fail(f"{w}.states", "must be an object {key: text | {text, tone}}")
+    for key, val in states.items():
+        k.name(f"{w}.states.{key}", key)
+        if isinstance(val, dict):
+            k.obj(f"{w}.states.{key}", val, ("text",), ("tone",))
+            k.text(f"{w}.states.{key}.text", val["text"], 28)
+            if "tone" in val:
+                k.hue(f"{w}.states.{key}.tone", val["tone"])
+        else:
+            k.text(f"{w}.states.{key}", val, 28)
+
+    seen: set = set()
+    platforms = k.lst(f"{w}.platforms", s.get("platforms", []), 0, 4)
+    boxes = {}
+    for i, p in enumerate(platforms):
+        pw = f"{w}.platforms[{i}]"
+        k.obj(pw, p, ("id", "label", "x", "y", "w", "d", "thickness", "hue", "note", "entries"))
+        k.text(f"{pw}.label", p["label"], 24)
+        cell(pw, p["x"], p["y"])
+        if not (isinstance(p["w"], int) and isinstance(p["d"], int) and p["w"] >= 1 and p["d"] >= 1
+                and p["x"] + p["w"] <= gw and p["y"] + p["d"] <= gd):
+            k.fail(pw, "the platform must lie inside the grid")
+        if p["thickness"] not in ("thin", "low"):
+            k.fail(f"{pw}.thickness", "thickness is 'thin' or 'low'")
+        k.hue(f"{pw}.hue", p["hue"])
+        k.text(f"{pw}.note", p["note"], 200)
+        k.entries(f"{pw}.entries", p["entries"], required=True)
+        box = (p["x"], p["y"], p["x"] + p["w"], p["y"] + p["d"])
+        for other, ob in boxes.items():
+            if box[0] < ob[2] and ob[0] < box[2] and box[1] < ob[3] and ob[1] < box[3]:
+                k.fail(pw, f"platforms never overlap ({other!r})")
+        boxes[p.get("id")] = box
+    platform_ids = set(k.ids(f"{w}.platforms", platforms, seen))
+
+    blocks = k.lst(f"{w}.blocks", s["blocks"], 1, 16)
+    taken: dict = {}
+    for i, b in enumerate(blocks):
+        bw = f"{w}.blocks[{i}]"
+        k.obj(bw, b, ("id", "label", "x", "y", "shape", "size", "hue", "note", "entries"),
+              ("on", "state", "href", "hidden"))
+        k.text(f"{bw}.label", b["label"], 18)
+        cell(bw, b["x"], b["y"])
+        if "on" in b:
+            if b["on"] not in platform_ids:
+                k.fail(f"{bw}.on", f"no platform {b['on']!r}")
+            x0, y0, x1, y1 = boxes[b["on"]]
+            if not (x0 <= b["x"] < x1 and y0 <= b["y"] < y1):
+                k.fail(bw, f"the block must sit inside its platform {b['on']!r}")
+        if (b["x"], b["y"]) in taken:
+            k.fail(bw, f"one block per cell ({taken[(b['x'], b['y'])]!r} is there)")
+        taken[(b["x"], b["y"])] = b.get("id")
+        if b["shape"] not in ("box", "slab", "stack"):
+            k.fail(f"{bw}.shape", "shape is 'box', 'slab' or 'stack'")
+        if b["size"] not in ("s", "m", "l"):
+            k.fail(f"{bw}.size", "size is 's', 'm' or 'l'")
+        k.hue(f"{bw}.hue", b["hue"])
+        k.text(f"{bw}.note", b["note"], 200)
+        k.entries(f"{bw}.entries", b["entries"], required=True)
+        if "state" in b and b["state"] not in states:
+            k.fail(f"{bw}.state", f"no state {b['state']!r} in 'states'")
+        if "href" in b:
+            k.href(f"{bw}.href", b["href"])
+        if "hidden" in b and not isinstance(b["hidden"], bool):
+            k.fail(f"{bw}.hidden", "must be true or false")
+    block_ids = set(k.ids(f"{w}.blocks", blocks, seen))
+
+    links = k.lst(f"{w}.links", s.get("links", []), 0, 12)
+    for i, ln in enumerate(links):
+        lw = f"{w}.links[{i}]"
+        k.obj(lw, ln, ("id", "from", "to"), ("label", "note", "entries"))
+        for end in ("from", "to"):
+            if ln[end] not in block_ids:
+                k.fail(f"{lw}.{end}", f"no block {ln[end]!r}")
+        if "label" in ln:
+            k.text(f"{lw}.label", ln["label"], 14)
+        if "note" in ln:
+            k.text(f"{lw}.note", ln["note"], 200)
+        k.entries(f"{lw}.entries", ln.get("entries"), required=False)
+    link_ids = set(k.ids(f"{w}.links", links, seen))
+
+    counters = k.lst(f"{w}.counters", s.get("counters", []), 0, 3)
+    for i, c in enumerate(counters):
+        k.obj(f"{w}.counters[{i}]", c, ("id", "label", "value"), ("of",))
+        k.text(f"{w}.counters[{i}].label", c["label"], 18)
+        k.num(f"{w}.counters[{i}].value", c["value"])
+    counter_ids = set(k.ids(f"{w}.counters", counters, set()))
+
+    def ids_in(where, v, pool, what):
+        if not isinstance(v, list):
+            k.fail(where, f"must be a list of {what} ids")
+        for x in v:
+            if x not in pool:
+                k.fail(where, f"no {what} {x!r}")
+
+    for i, sc in enumerate(scenarios):
+        sw = f"{w}.scenarios[{i}]"
+        k.obj(sw, sc, ("id", "label", "entry", "expect", "steps", "assert"))
+        k.scenario_head(sw, sc)
+        last = -1
+        for j, st in enumerate(k.lst(f"{sw}.steps", sc["steps"], 1, 200)):
+            pw = f"{sw}.steps[{j}]"
+            k.obj(pw, st, ("at",), ("add", "remove", "set", "move", "pulse", "send", "count", "say"))
+            k.num(f"{pw}.at", st["at"], 0)
+            if st["at"] <= last:
+                k.fail(f"{pw}.at", "'at' must be increasing")
+            if st["at"] > 9000:
+                k.fail(f"{pw}.at", "the last step is at ≤ 9000 ms")
+            last = st["at"]
+            for key in ("add", "remove"):
+                if key in st:
+                    ids_in(f"{pw}.{key}", st[key], block_ids, "block")
+            if "pulse" in st:
+                ids_in(f"{pw}.pulse", st["pulse"], block_ids | platform_ids | link_ids, "part")
+            for blk, stt in (st.get("set") or {}).items():
+                if blk not in block_ids:
+                    k.fail(f"{pw}.set", f"no block {blk!r}")
+                if stt not in states:
+                    k.fail(f"{pw}.set", f"no state {stt!r} in 'states'")
+            for blk, pos in (st.get("move") or {}).items():
+                if blk not in block_ids:
+                    k.fail(f"{pw}.move", f"no block {blk!r}")
+                if not (isinstance(pos, list) and len(pos) == 2):
+                    k.fail(f"{pw}.move", "a move target is [x, y]")
+                cell(f"{pw}.move.{blk}", pos[0], pos[1])
+            if "send" in st:
+                send = st["send"]
+                link = send.get("link") if isinstance(send, dict) else send
+                if link not in link_ids:
+                    k.fail(f"{pw}.send", f"no link {link!r}")
+            for cid in (st.get("count") or {}):
+                if cid not in counter_ids:
+                    k.fail(f"{pw}.count", f"no counter {cid!r}")
+            if "say" in st:
+                k.text(f"{pw}.say", st["say"], 160)
+        a = k.obj(f"{sw}.assert", sc["assert"], (), ("states", "present", "absent", "counters"))
+        if not any(a.values()):
+            k.fail(f"{sw}.assert", "assert is required and non-empty")
+        for blk, stt in (a.get("states") or {}).items():
+            if blk not in block_ids or stt not in states:
+                k.fail(f"{sw}.assert.states", f"no block {blk!r} or state {stt!r}")
+        for key in ("present", "absent"):
+            if key in a:
+                ids_in(f"{sw}.assert.{key}", a[key], block_ids, "block")
+        for cid in (a.get("counters") or {}):
+            if cid not in counter_ids:
+                k.fail(f"{sw}.assert.counters", f"no counter {cid!r}")
+    k.ids(f"{w}.scenarios", scenarios, set())
 
 
 def _diagram(k: _K, w: str, s: dict):
