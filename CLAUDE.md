@@ -230,6 +230,7 @@ Modules, and the one-line reason each exists:
 | `graph` | Entries, the three edge kinds, traversal, the computed spine |
 | `storage` | The only module that touches the filesystem |
 | `body` | Reading an entry body into facts — imports, defines, mentions. Pure; refuses nothing |
+| `kit_spec` | One topic-page visual (a kit spec, docs/KIT.md) checked at write: shape, caps, references. Pure |
 | `gates` | Checks answerable from the graph alone — knows nothing of slices |
 | `slice_gates` | Checks needing the manifest: cycles, ownership, edge kind |
 | `waves` | Execution order by longest path |
