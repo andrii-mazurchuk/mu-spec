@@ -115,6 +115,12 @@ def test_caption_char_cap(store, prompts):
     refused(store, prompts, page(sections=[section(caption="x" * 361)]), "over the cap of 360")
 
 
+def test_details_are_optional(store, prompts):
+    run = start(store, prompts)
+    status, out = write(store, prompts, run, "slice:listings", page(sections=[section(details=None)]))
+    assert status == 201, out
+
+
 def test_details_cap(store, prompts):
     refused(store, prompts, page(sections=[section(details="x" * 1501)]), "over the cap of 1500")
 
@@ -131,8 +137,6 @@ def test_at_most_one_section_in_five_has_no_visual(store, prompts):
 def test_a_simulation_needs_a_static_fallback(store, prompts):
     from test_kit_spec import SIM
     sim = copy.deepcopy(SIM)
-    for e, i in zip(sim["entities"], ("S-01", "A-01")):
-        e["entries"] = [i]
     for sc, i in zip(sim["scenarios"], ("S-01", "A-01")):
         sc["entry"] = i
     refused(store, prompts, page(sections=[section(visual=sim)]), "static fallback")

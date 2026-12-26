@@ -145,7 +145,7 @@ A `slice:<name>` or `topic:<id>` slot whose value has `sections` is a v4 page. A
 ```
 page    = {lead, sections: [section], links?: [link]}          // no illustration in v4
 lead    = {question, answer, cites}
-section = {question, caption, cites, details,
+section = {question, caption, cites, details?,
            visual?: <kit spec>, fallback?: <static kit diagram>,
            noVisual?: {reason}, deeper?: <custom topic id>}
 link    = {target: <topic id>, why}
@@ -159,7 +159,7 @@ link    = {target: <topic id>, why}
 | `lead.answer` | ≤ 240 chars, one sentence |
 | `section.question` | ≤ 120 chars, one sentence, ends in `?` |
 | `caption` | ≤ 360 chars and ≤ 3 sentences |
-| `details` | ≤ 1500 chars (folded on the page) |
+| `details` | optional; ≤ 1500 chars (folded on the page) |
 | `noVisual.reason`, `link.why` | ≤ 160 |
 | sections | 1–8; at most 1 in 5 without a visual |
 | links | ≤ 12; a live slice topic or custom topic, never the page itself |
@@ -179,7 +179,7 @@ link    = {target: <topic id>, why}
    - steps `at` increasing, last ≤ 9000; `assert` non-empty;
    - brackets nest or stay apart, never cross;
    - every entity of a kind has the same vars, including x and y; rules assign only declared vars.
-5. **Note and entries** are required on every node, actor and entity (Andrey 12-26), optional on edges and messages. Every entry, and every scenario `entry`, is a live id (a retired one names its live head).
+5. **Note and entries** are required on every node and actor (Andrey 12-26), optional on edges and messages. Sim entities carry neither: the kit draws them as arrows no reader can open (frontend 12-26). Every entry, and every scenario `entry`, is a live id (a retired one names its live head).
 6. `href` is `#/topic?page=<id>` naming a live topic.
 
 **Left to the kit** (it refuses on load and the page shows "simulation unavailable", or the static fallback):

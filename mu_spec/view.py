@@ -806,14 +806,15 @@ def _check_topic_page_v4(chk: _Check, w: str, value: dict, custom: set, targets:
     bare = 0
     for i, s in enumerate(sections):
         sw = f"{w}.sections[{i}]"
-        chk.fields(sw, s, ("question", "caption", "cites", "details"),
-                   ("visual", "fallback", "deeper", "noVisual"))
+        chk.fields(sw, s, ("question", "caption", "cites"),
+                   ("details", "visual", "fallback", "deeper", "noVisual"))
         _question(chk, f"{sw}.question", s["question"], V4_CAPS["section_question"])
         chk.text(f"{sw}.caption", s["caption"], V4_CAPS["caption"])
         if _sentences(s["caption"]) > V4_CAPS["caption_sentences"]:
             chk.fail(f"{sw}.caption", f"at most {V4_CAPS['caption_sentences']} sentences")
         chk.cites(f"{sw}.cites", s["cites"])
-        chk.text(f"{sw}.details", s["details"], V4_CAPS["details"])
+        if "details" in s:  # optional: some sections need no fold (frontend 12-26)
+            chk.text(f"{sw}.details", s["details"], V4_CAPS["details"])
         if ("visual" in s) == ("noVisual" in s):
             chk.fail(sw, "needs exactly one of 'visual' or 'noVisual'")
         if "noVisual" in s:

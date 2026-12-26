@@ -374,11 +374,11 @@ def _sim(k: _K, w: str, s: dict):
     kind_vars: dict[str, set] = {}
     for i, e in enumerate(entities):
         ew = f"{w}.entities[{i}]"
-        k.obj(ew, e, ("id", "label", "kind", "vars", "note", "entries"), ("hue",))
+        # No note/entries on entities: KIT.md has none, and the kit draws them
+        # as moving arrows a reader cannot open (frontend 12-26).
+        k.obj(ew, e, ("id", "label", "kind", "vars"), ("hue",))
         k.text(f"{ew}.label", e["label"], 12)
         k.name(f"{ew}.kind", e["kind"])
-        k.text(f"{ew}.note", e["note"], 200)
-        k.entries(f"{ew}.entries", e["entries"], required=True)
         if not isinstance(e["vars"], dict) or not {"x", "y"} <= set(e["vars"]):
             k.fail(f"{ew}.vars", "numbers, including x and y")
         for var, val in e["vars"].items():
