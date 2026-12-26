@@ -2,6 +2,7 @@ import { PageFrame } from "./frame"
 import { useState } from "react"
 import { Panel, GenerationLine, PageHub, TopicList, StatusStrip, IntentPresentation, IntentList, ChangeList, SliceIndex } from "@/components/ui/spec"
 import { StateBlock } from "@/components/ui/state-block"
+import { Glossary } from "@/components/ui/topic"
 import { useView, type Loaded } from "@/lib/view-store"
 import { plural, runLine, writeView, type Slice, type View } from "@/lib/view"
 
@@ -18,7 +19,7 @@ export const OVERVIEW = { label: "Overview", href: HREF.main }, SLICES_AT = { la
 
 /** A view with nothing in it: what a page draws around its skeletons before mu-spec's first answer. */
 export const NOTHING: View = {
-  project: "", generated: null, firstAt: null, readMark: null, layerTotals: [], intentEntries: [], intent: null, slices: [], generations: [], unread: [], topics: [],
+  project: "", generated: null, firstAt: null, readMark: null, layerTotals: [], intentEntries: [], intent: null, glossary: null, slices: [], generations: [], unread: [], topics: [],
   sliceDetail: {}, topicPages: {}, behaviours: [], behaviourTotal: 0, pendingRegenerate: null, inProgress: null, failed: [],
   status: { sound: false, complete: false, clean: false, findings: 0, split: 0, cosmetic: 0, other: "", unserved: 0, unassignedTests: 0, waiting: 0, staleSubpages: 0 },
 }
@@ -78,6 +79,10 @@ export default function Main() {
           : empty || !v.intent ? <><p className="m-0 text-muted-foreground">not generated yet: the intent layer word for word, until the first generation writes the presentation</p><IntentList entries={v.intentEntries} href={HREF.cite} /></>
           : <IntentPresentation text={v.intent} citeHref={HREF.cite} readHref={HREF.readIntent} versionsHref={first ? undefined : HREF.version("intent")} stale={v.intentStale} />}
       </Panel>
+      {v.glossary && v.glossary.terms.length > 0 && <Panel title="Words used here" sub={`${v.glossary.terms.length} · in the order the story meets them`} block="glossary">
+        {v.glossary.stale && <StateBlock state="stale" message={v.glossary.stale} />}
+        <Glossary terms={v.glossary.terms} citeHref={HREF.cite} />
+      </Panel>}
       <Panel title="Topics" sub={waiting ? undefined : `${own.length} · quick access`} block="topics">
         {none ? NONE : loading || waiting ? <StateBlock state="loading" message="" /> : empty ? <p className="m-0 text-muted-foreground">not generated yet</p>
           : !own.length ? <TopicList topics={[]} href={HREF.topic} sliceHref={HREF.sliceByName} />
