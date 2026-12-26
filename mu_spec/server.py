@@ -926,11 +926,18 @@ def _tools() -> list[dict[str, Any]]:
             "moved. Sessions run elsewhere claim the items. While a run is "
             "open, asking again returns it (`replayed: true`). Refused when "
             "the project has no intent entries. `full: true` plans EVERY page, "
-            "changed or not (e.g. after the page prompts changed). mu-spec writes "
+            "changed or not (e.g. after the page prompts changed). `only: "
+            "[\"slice:<name>\" | \"topic:<id>\"]` plans exactly those pages and "
+            "nothing else -- the way to ask for one page to be redone -- with an "
+            "optional `comment`: what is wrong with the page or what to change, "
+            "handed to the session that rewrites it. A targeted ask while a run "
+            "is open is refused (ask again when it completes). mu-spec writes "
             "no page itself.",
             "POST", "/projects/{project}/view/requests",
             {"project": s, "kind": {"type": "string", "enum": ["regenerate"]},
-             "full": {"type": "boolean"}},
+             "full": {"type": "boolean"},
+             "only": {"type": "array", "items": {"type": "string"}},
+             "comment": {"type": "string"}},
             ("project", "kind"),
         ),
         tool(
@@ -1722,15 +1729,18 @@ def _actions() -> list[dict[str, Any]]:
             "description": (
                 "Ask for the spec view to be regenerated: records a request "
                 "(`vr-N`) that a session run elsewhere picks up. While one is "
-                "pending, asking again returns the same request. mu-spec "
-                "writes no page itself."
+                "pending, asking again returns the same request. `only` "
+                "redoes just the named pages, with an optional `comment` for "
+                "the session. mu-spec writes no page itself."
             ),
             "method": "POST",
             "path": "projects/{project}/view/requests",
             "input_schema": {
                 "type": "object",
                 "properties": {"kind": {"type": "string", "enum": ["regenerate"]},
-                               "full": {"type": "boolean"}},
+                               "full": {"type": "boolean"},
+                               "only": {"type": "array", "items": {"type": "string"}},
+                               "comment": {"type": "string"}},
                 "required": ["kind"],
             },
         },

@@ -405,7 +405,8 @@ def _plan(store: ProjectStore, project: str, events, full: bool = False) -> tupl
     change in its scope, or a stale cite. Pages nothing touched get no item."""
     graph, manifest = store.load_graph(project), store.load_manifest(project)
     runs = _runs(store, project)
-    since = max((r["log_seq"] for r in runs.values()), default=None)
+    # A targeted run (`only`) is not a sweep: it never moves the baseline.
+    since = max((r["log_seq"] for r in runs.values() if not r.get("only")), default=None)
     changed = _changed_since(events, project, since) if since is not None else None
     slots = _latest_slots(store, project)
     targets = _live_targets(store, project, graph, manifest)
@@ -433,6 +434,21 @@ def _plan(store: ProjectStore, project: str, events, full: bool = False) -> tupl
     return items, events._last_seq()
 
 
+def _targeted(store: ProjectStore, project: str, graph, only: list[str]) -> list[dict]:
+    """The items of a targeted run (Andrey 12-26): exactly the named pages,
+    each a slice with entries or a live custom topic. Never the slots."""
+    slices = {n for n, e in _live_slice_entries(graph, store.load_manifest(project)).items() if e}
+    topics = set(_topic_defs(store, project))
+    items = []
+    for page_id in dict.fromkeys(only):
+        kind, _, target = page_id.partition(":")
+        if not ((kind == "slice" and target in slices) or (kind == "topic" and target in topics)):
+            raise ViewError(f"'only' names {page_id!r}, which is no page: "
+                            "use slice:<name> (a slice with entries) or topic:<id>")
+        items.append({"id": page_id, "kind": kind, "target": target})
+    return items
+
+
 def regenerate(store: ProjectStore, project: str, body: dict, events,
                now_fn: Callable[[], float] = time.time) -> dict:
     """Plan one run and record it. While a run is open, asking again returns
@@ -442,15 +458,33 @@ def regenerate(store: ProjectStore, project: str, body: dict, events,
     graph = store.load_graph(project)
     if not any(e.id.layer == INTENT for e in graph.entries()):
         raise ViewError("nothing to explain yet: the project has no intent entries")
+    only, comment = body.get("only"), body.get("comment")
+    if only is not None and (not isinstance(only, list) or not only
+                             or not all(isinstance(i, str) for i in only)):
+        raise ViewError("'only' must be a non-empty list of page ids (slice:<name>, topic:<id>)")
+    if comment is not None and not isinstance(comment, str):
+        raise ViewError("'comment' must be a string")
+    if comment is not None and only is None:
+        raise ViewError("'comment' needs 'only': name the page it is about")
+    if only is not None and body.get("full") is True:
+        raise ViewError("'only' and 'full' exclude each other")
     with store.view_lock():
         running = _open_run(store, project)
+        if running and only is not None:
+            # Never replay a targeted ask: the open run would drop its comment.
+            raise ViewError(f"run {running['id']} is still open; ask again when it completes")
         if running:
             return {**_run_json(running), "replayed": True}
-        items, seq = _plan(store, project, events, full=body.get("full") is True)
+        if only is not None:
+            items, seq = _targeted(store, project, graph, only), events._last_seq()
+        else:
+            items, seq = _plan(store, project, events, full=body.get("full") is True)
         runs = _runs(store, project)
         n = max((r["n"] for r in runs.values()), default=0) + 1
         record = {"id": f"vr-{n}", "kind": "regenerate", "n": n, "at": now_fn(),
                   "log_seq": seq, "items": items}
+        if only is not None:
+            record.update(only=[i["id"] for i in items], comment=comment)
         store.append_view(project, REQUESTS, record)
     return _run_json(_runs(store, project)[record["id"]])
 
@@ -521,7 +555,7 @@ def scope(store: ProjectStore, project: str, run_id: str, item_id: str, events) 
         raise ViewError(f"no work item {run_id}/{item_id}")
     item = run["items"][item_id]
     graph, manifest = store.load_graph(project), store.load_manifest(project)
-    previous = [r["log_seq"] for r in runs.values() if r["n"] < run["n"]]
+    previous = [r["log_seq"] for r in runs.values() if r["n"] < run["n"] and not r.get("only")]
     changed = _changed_since(events, project, max(previous)) if previous else None
     slots = _latest_slots(store, project)
 
@@ -553,6 +587,7 @@ def scope(store: ProjectStore, project: str, run_id: str, item_id: str, events) 
         extra = {"topic": listed}
 
     if item["kind"] != "slots":
+        extra["comment"] = run.get("comment")  # a targeted run's request; None otherwise
         # v4: what a page may link to (checked at write) and the visual kinds
         # every other page already uses (C17: no two pages alike).
         members = _live_slice_entries(graph, manifest)
