@@ -1,4 +1,4 @@
-// COPY of projects/topic-pages/prototype/sim-test/kit/kit.js (sha256 47bde0cf9f41), verbatim, so the app builds alone.
+// COPY of projects/topic-pages/prototype/sim-test/kit/kit.js (sha256 2889a62d02d8), verbatim, so the app builds alone.
 // Never edit it here: change the prototype kit, run it through prototype/sim-test/run.ts, then re-copy.
 // Topic-page kit v1.2. An agent writes ONE JSON spec (KIT.md); this file draws it as a static or dynamic diagram
 // ("mode": "diagram"), a sequence diagram ("mode": "sequence") or runs it as a live simulation ("mode": "sim"), checks it,
@@ -7,9 +7,14 @@
 (function () {
   "use strict"
   // The page passes its theme as <html data-theme>; the palettes are the node's own (light / dark), so a frame matches its page.
-  const LIGHT = document.documentElement.dataset.theme === "light"
-  const PAL = LIGHT ? { teal: "#0e6e77", ok: "#2e7a57", warn: "#a9741b", down: "#b23a3a", muted: "#67707f", "slice-1": "#2f6f6b", "slice-2": "#7a5cc4", "slice-3": "#9a6b12", "slice-4": "#2e7d4f", "slice-5": "#a13a2c", "slice-6": "#3a6ea5", "slice-7": "#9c4f7c", "slice-8": "#6b7a2f", "slice-9": "#a5622c", "slice-10": "#4a4f8c" } : { teal: "#4cc2ce", ok: "#4fb185", warn: "#d9a046", down: "#e06a6a", muted: "#7d8899", "slice-1": "#86aba9", "slice-2": "#b2a0dd", "slice-3": "#c4a976", "slice-4": "#86b499", "slice-5": "#c88d85", "slice-6": "#8dabcb", "slice-7": "#c699b3", "slice-8": "#a9b286", "slice-9": "#cba485", "slice-10": "#9699bc" }
-  const C = LIGHT ? { bg: "#e4e7ec", card: "#fafbfc", card2: "#eff1f5", track: "#e8ebf0", fg: "#10141c", soft: "#3d4654", dim: "#5a6271", rule: "#c7cdd8", line: "#7f8897" } : { bg: "#0c1016", card: "#141a22", card2: "#1a212b", track: "#1f2732", fg: "#e8ecf2", soft: "#b6c0ce", dim: "#7d8899", rule: "#262e3a", line: "#647289" }
+  // The page's own palette, when it sends one (<script type="application/json" id="theme">): the node's selected theme wins
+  // over the built-in light/dark palettes below. Only plain colour values are taken (they go into the frame's CSS).
+  const THEME = (() => { try { const t = JSON.parse((document.getElementById("theme") || {}).textContent || "{}"); return t && typeof t === "object" ? t : {} } catch (e) { return {} } })()
+  const COLOR = /^(#[0-9a-fA-F]{3,8}|(rgb|rgba|hsl|hsla|oklch|oklab|lab|lch|color)\([0-9a-zA-Z.,%\s/+-]*\))$/
+  const themed = o => { for (const k of Object.keys(o)) { const v = THEME[k]; if (typeof v === "string" && COLOR.test(v.trim())) o[k] = v.trim() } return o }
+  const LIGHT = THEME.scheme === "light" || (THEME.scheme !== "dark" && document.documentElement.dataset.theme === "light")
+  const PAL = themed(LIGHT ? { teal: "#0e6e77", ok: "#2e7a57", warn: "#a9741b", down: "#b23a3a", muted: "#67707f", "slice-1": "#2f6f6b", "slice-2": "#7a5cc4", "slice-3": "#9a6b12", "slice-4": "#2e7d4f", "slice-5": "#a13a2c", "slice-6": "#3a6ea5", "slice-7": "#9c4f7c", "slice-8": "#6b7a2f", "slice-9": "#a5622c", "slice-10": "#4a4f8c" } : { teal: "#4cc2ce", ok: "#4fb185", warn: "#d9a046", down: "#e06a6a", muted: "#7d8899", "slice-1": "#86aba9", "slice-2": "#b2a0dd", "slice-3": "#c4a976", "slice-4": "#86b499", "slice-5": "#c88d85", "slice-6": "#8dabcb", "slice-7": "#c699b3", "slice-8": "#a9b286", "slice-9": "#cba485", "slice-10": "#9699bc" })
+  const C = themed(LIGHT ? { bg: "#e4e7ec", card: "#fafbfc", card2: "#eff1f5", track: "#e8ebf0", fg: "#10141c", soft: "#3d4654", dim: "#5a6271", rule: "#c7cdd8", line: "#7f8897" } : { bg: "#0c1016", card: "#141a22", card2: "#1a212b", track: "#1f2732", fg: "#e8ecf2", soft: "#b6c0ce", dim: "#7d8899", rule: "#262e3a", line: "#647289" })
   const FONT = `"Archivo", system-ui, "Segoe UI", Arial, sans-serif`
   const html = document.documentElement, NS = "http://www.w3.org/2000/svg"
   const css = `:root{${Object.entries({ ...C, ...PAL }).map(([k, v]) => `--${k}:${v}`).join(";")};--shadow:${LIGHT ? "#10141c22" : "#000a"};--pressed:color-mix(in srgb,var(--teal) 14%,var(--card));color-scheme:${LIGHT ? "light" : "dark"}}
@@ -438,7 +443,8 @@
         order = [...stuck, ...order.filter(e => !stuck.includes(e))]
       }
       probe.remove()
-      for (const e of stuck) bad(`no room for the label of ${EDGE} ${e.id} ("${e.label}") ; shorten it or drop it`)
+      // pages must always render (Andrey 12-24): a label still stuck is left off its line (no refusal); hovering or opening
+      // the edge still shows it, since the part's title carries the label
       return labels
     }
     // sequence: actors are columns with lifelines; messages are rows going down in their order (time is vertical)
@@ -535,6 +541,7 @@
     function fitView() {
       if (!STATIC) { setSize(stage, W, H); view = { x: 0, y: 0, z: 1 }; return tell({ type: "size", height: 440 }) }
       const b = stage.getBBox(), pad = 10, bw = b.width + 2 * pad, bh = b.height + 2 * pad, SW = 980
+      if (!b.width || !b.height) return // not laid out yet (hidden or off screen): the refits below measure it later
       const z = Math.min(1, SW / bw, H / bh), vw = SW / z, h = Math.max(110, Math.min(H, Math.ceil(bh * z))), vh = h / z
       view = { x: b.x - pad - (vw - bw) / 2, y: b.y - pad - (vh - bh) / 2, z }
       stage.setAttribute("width", SW); stage.setAttribute("height", h); stage.setAttribute("viewBox", `${view.x} ${view.y} ${vw} ${vh}`)
@@ -586,6 +593,9 @@
     function reset() {
       run++; dead = false; timers.forEach(clearTimeout); timers = []
       draw(); fitView(); cur = { st: {}, f: {}, c: {} }
+      // the first measure can come before layout or fonts: measure again when they settle and whenever the frame resizes
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitView)
+      addEventListener("resize", fitView); setTimeout(fitView, 250); setTimeout(fitView, 1500)
       for (const n of nodes) { cur.f[n.id] = {}; if (n.state !== undefined) setState(n.id, n.state); for (const [k, v] of Object.entries(obj(n.fields) ? n.fields : {})) setField(n.id, k, v) }
       for (const c of counters) cur.c[c.id] = [c.value, c.of]
       drawStrip(); logEl.innerHTML = ""; delete html.dataset.result
