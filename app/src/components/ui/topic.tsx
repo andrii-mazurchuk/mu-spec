@@ -22,13 +22,13 @@ export function LeadQuestion({ question, answer, cites, citeHref }: { question?:
 
 /** S02: one sub-question, its visual first, then a 1–3 sentence caption, cites, an optional deeper topic and the full
  *  explanation folded. `note` (stale) sits under the heading; `part` (the opened part) under the visual. */
-export function QuestionSection({ id, question, note, visual, part, caption, cites, citeHref, deeper, details }: {
-  id: string; question: string; note?: ReactNode; visual: ReactNode; part?: ReactNode; caption?: string; cites: string[]; citeHref: Href
+export function QuestionSection({ id, block, question, note, visual, part, caption, cites, citeHref, deeper, details }: {
+  id: string; block?: string; question: string; note?: ReactNode; visual: ReactNode; part?: ReactNode; caption?: string; cites: string[]; citeHref: Href
   deeper?: { label: string; href: string }; details?: string
 }) {
   const [open, setOpen] = useState(false) // closed details render no text, so nothing hidden is measured or read
   return (
-    <section id={id} data-block="question" className="flex scroll-mt-4 flex-col gap-2">
+    <section id={id} data-block={block} className="flex scroll-mt-4 flex-col gap-2">
       <h2 className="m-0 text-lg font-semibold text-balance">{question}</h2>
       {note}
       {visual}

@@ -38,11 +38,11 @@ export function TopicView({ id }: { id?: string }) {
   const frame = l.review?.illustration ?? (l.status === "error" ? "failed" : undefined)
   return (
     <PageFrame title={title} crumbs={crumbs} meta={<>{kindLine}{t && <> · <a href={HREF.version(`topic:${t.id}`)}>versions</a></>}</>} generation={generation} note={loadNote(l, "This page")}>
-      {loading ? <Block title="Topic" citeHref={HREF.cite}><StateBlock state="loading" message="" /></Block>
+      {loading ? <div data-block="lead"><Block title="Topic" citeHref={HREF.cite}><StateBlock state="loading" message="" /></Block></div>
         : !t ? <><LeadQuestion citeHref={HREF.cite} /><Links v={v} id={meta!.id} /></>
         : t.v4 ? <Ladder v={v} id={t.id} body={t.v4} stale={t.stale} />
         : <>
-          <p data-block="legacy" className="m-0 border-l-2 border-border py-1 pl-3 text-sm">This page is in the earlier shape; the next generation rewrites it as a topic page.</p>
+          <p className="m-0 border-l-2 border-border py-1 pl-3 text-sm">This page is in the earlier shape; the next generation rewrites it as a topic page.</p>
           <div data-block="explanation" className="flex flex-col gap-4">
             {t.blocks.map((b, i) => (
               <Block key={i} title={b.title} cites={b.type === "rules" ? undefined : b.cites} citeHref={HREF.cite}>
@@ -67,9 +67,9 @@ function Ladder({ v, id, body, stale }: { v: View; id: string; body: TopicBody; 
         <LeadQuestion {...body.lead} citeHref={HREF.cite} />
       </div>
       {body.sections.map((s, i) => (
-        <QuestionSection key={i} id={`q${i + 1}`} question={s.question} cites={s.cites} citeHref={HREF.cite} caption={s.caption} details={s.details}
+        <QuestionSection key={i} id={`q${i + 1}`} block={i === 0 ? "question" : undefined} question={s.question} cites={s.cites} citeHref={HREF.cite} caption={s.caption} details={s.details}
           note={s.stale && <StateBlock state="stale" message={s.stale} />}
-          visual={s.visual ? <Visual spec={s.visual} fallback={s.fallback} block="visual" onPart={p => setPart({ i, p })} /> : <NoVisualNote reason={s.noVisual ?? "the agent gave no reason"} />}
+          visual={s.visual ? <Visual spec={s.visual} fallback={s.fallback} block={i === 0 ? "visual" : undefined} onPart={p => setPart({ i, p })} /> : <NoVisualNote reason={s.noVisual ?? "the agent gave no reason"} />}
           part={part?.i === i && <PartPanel part={part.p} citeHref={HREF.cite} linkLabel={part.p.href ? `its own topic: ${topicTitle(part.p.href.split("=")[1]) ?? "open"}` : undefined} />}
           deeper={s.deeper ? { label: `${topicTitle(s.deeper) ?? s.deeper} (deeper)`, href: HREF.topic(s.deeper) } : undefined} />))}
       <Links v={v} id={id} links={body.links} />
