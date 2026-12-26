@@ -204,6 +204,12 @@ link    = {target: <topic id>, why}
 
 **Full regenerate** (12-26): `POST /view/requests {kind: "regenerate", full: true}` plans every slice and topic page, changed or not, e.g. after the page prompts changed.
 
+**One page redone** (Andrey 12-26, PU 4652c7e4): `POST /view/requests {kind: "regenerate", only: ["slice:<name>" | "topic:<id>", ...], comment?}`. For a page that came out wrong, asked by a person or an agent.
+- The run plans exactly the named pages: no slots, nothing else. A name that is no page (a slice without entries, an unknown topic, `slots`) is a 400; so are `full` with `only`, and `comment` without `only`.
+- `comment` (a string): what is wrong or what to change. A page claim's `scope.comment` carries it, and `null` for any other run.
+- While another run is open, a targeted ask is refused, never replayed: a replay would drop the comment.
+- A targeted run never moves the baseline: the next sweep still measures changes from the last untargeted run.
+
 **Topic ids** (define_view_topic): an id is a link target, so a retired id is never reused, and a custom id never equals a slice name.
 
 ## 3c. Topic page v5 (Andrey 12-26)
