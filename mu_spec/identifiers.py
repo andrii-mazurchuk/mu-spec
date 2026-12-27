@@ -188,7 +188,17 @@ def derives_legally(source: Identifier, target: Identifier) -> bool:
     sits past a test, nothing can legally derive from one. Both halves of
     the test contract fall out of the arithmetic rather than being asserted
     on top of it.
+
+    One pair is spelled out rather than computed: a test may also derive from
+    a behaviour (B+C, Andrey 12-27, PU e4755074). That is an acceptance test,
+    which judges a promise on the public surface instead of one contract. The
+    read path accepts it always, so switching the project rule off later
+    orphans nothing; only the write path asks the switch
+    (`test_rules.acceptance`), and before the switch no stored corpus could
+    hold such an edge.
     """
+    if source.layer == TEST and target.layer == BEHAVIOUR:
+        return True
     return target.depth == source.depth - 1
 
 

@@ -48,6 +48,8 @@ from mu_spec.gates import (
     TWO_SUCCESSORS,
     admission_gates,
     change_state,
+    judged_layer,
+    untested_ids,
     live_successor,
     remedy,
     retired_mentions,
@@ -285,7 +287,7 @@ def _compute_gate_report(graph: Graph, manifest: Manifest) -> dict[str, Any]:
     other carries the thing you need to go and fix.
     """
     findings = sorted(
-        admission_gates(graph)
+        admission_gates(graph, acceptance_on(manifest))
         + module_gates(manifest, graph)
         + no_module(manifest, graph)
         + undeclared_test_paths(manifest, graph)
@@ -1144,6 +1146,50 @@ def tests_naming_changed(existing, successors, still_live, already) -> list[str]
         key=lambda i: sort_key(parse(i)))
 
 
+def acceptance_on(manifest: Manifest) -> bool:
+    """The project's B+C switch (PU e4755074): tests judge behaviour."""
+    return bool((manifest.test_rules or {}).get("acceptance"))
+
+
+def _parent_layers(item: dict, items: list) -> set[str]:
+    """The layers an incoming entry's derives_from names, `#N` (zero-based,
+    this batch) included; anything unparseable is left to the gates."""
+    out = set()
+    for ref in item.get("derives_from") or ():
+        ref = str(ref)
+        try:
+            if ref.startswith("#"):
+                out.add(str(items[int(ref[1:])].get("layer")))
+            else:
+                out.add(parse(ref).layer)
+        except (ValueError, IndexError, InvalidIdentifier, AttributeError):
+            pass
+    return out
+
+
+def _acceptance_refusals(layer: str, item: dict, items: list, acceptance: bool,
+                         patched: Entry | None) -> list[str]:
+    """B+C write rules (Andrey 12-27, PU e4755074), new amendments only:
+    a test on a behaviour needs the switch; under it no new test derives from
+    a spec entry, and a new or rewritten spec entry carries numbered Tests.
+    An edits-only patch of a spec entry that never had the clause keeps its
+    shape (grandfathered, as MS-96 keeps an old size)."""
+    out = []
+    parents = _parent_layers(item, items)
+    if layer == TEST and BEHAVIOUR in parents and not acceptance:
+        out.append("a test derives from a behaviour entry only when this project's test rules "
+                   "turn `acceptance` on (get_test_rules); derive it from the spec entry it judges")
+    if layer == TEST and SPEC in parents and acceptance:
+        out.append(f"this project's test rules turn `acceptance` on: an S's tests are its "
+                   f"numbered `{bodies.TESTS}` clause, built at build time; a test entry derives "
+                   "from the behaviour whose promise it checks on the public surface")
+    if (layer == SPEC and acceptance and not bodies.has_tests_clause(str(item.get("body") or ""))
+            and not (patched is not None and not bodies.has_tests_clause(patched.body or ""))):
+        out.append(f"this project's test rules turn `acceptance` on: a spec entry carries "
+                   f"`{bodies.TESTS}` with numbered items (`1.`, `2.`), one per obligation")
+    return out
+
+
 def tests_of_dependents(graph: Graph, changed) -> list[str]:
     """Tests judging an entry that depends, at any distance, on one of
     `changed`. Not the changed entries' own tests (`restate_or_keep`): the
@@ -1269,6 +1315,7 @@ def _submit_amendment(
     kept_rules: list[int | None] = []
     # Andrey 12-27 (PU e1cef87b): a person's per-project switch; new T only.
     harness_required = bool((store.load_manifest(project).test_rules or {}).get("harness"))
+    acceptance = acceptance_on(store.load_manifest(project))
     for position, item in enumerate(items):
         if not isinstance(item, dict):
             raise ServiceError(f"entries[{position}] must be an object")
@@ -1286,8 +1333,10 @@ def _submit_amendment(
         # an older epoch keeps that epoch and is held to its own old size, not
         # to the caps -- so a pre-caps entry can still take a small fix.
         grandfather = None
+        patched = None  # PU e4755074: an edits-only patch keeps an old S's Tests shape
         if "edits" in item:
             prior = next((e for e in existing if str(e.id) == str(item.get("supersedes"))), None)
+            patched = prior
             if prior is not None and prior.rules < RULES_EPOCH:
                 grandfather = prior
             item = _expand_patch(position, item, existing)
@@ -1331,6 +1380,8 @@ def _submit_amendment(
                 f"this project's test rules require a `{bodies.HARNESS}` line naming what the "
                 "scenario runs in -- a fixture, launcher, store builder or fake a spec entry "
                 f"declares, or `{bodies.HARNESS} none` when it only calls its parent's interface")
+        if reaffirm_rules is None:
+            refusals += _acceptance_refusals(layer, item, items, acceptance, patched)
         if refusals:
             raise ServiceError(f"entries[{position}]: " + "; ".join(refusals))
         soft_caps.append(soft)
@@ -2214,7 +2265,8 @@ def get_context(
     if "untested" in wanted:
         plain["untested"] = [
             {"id": str(t), "title": graph.get(t).display_title} for t in targets
-            if t.layer == SPEC and not any(c.layer == TEST for c in graph.children(t))]
+            if t.layer == judged_layer(acceptance_on(manifest))
+            and not any(c.layer == TEST for c in graph.children(t))]
     if "open_issues" in wanted:
         plain["open_issues"] = [
             i.header() for i in (issues.list(project=project, status=OPEN) if issues else [])
@@ -2781,10 +2833,11 @@ def get_slice_context(
 
     # Which contracts in this column already have a scenario, and which do
     # not. Both halves matter to an author: one says do not repeat, the
-    # other is the work list. Spec only: nothing else is judged by a test.
+    # other is the work list. Spec only -- or, under the acceptance switch,
+    # behaviour only: the one layer a test judges (PU e4755074).
     scenarios = []
     untested = []
-    for entry in (write_set if layer == SPEC else []):
+    for entry in (write_set if layer == judged_layer(acceptance_on(manifest)) else []):
         judged = [
             c for c in graph.children(entry.id) if c.layer == TEST
         ]
@@ -3998,21 +4051,73 @@ _PERSON_LAYERS = (INTENT, BEHAVIOUR, ARCHITECTURE)
 
 
 def get_test_rules(store: ProjectStore, project: str) -> dict:
-    current = store.load_manifest(project).test_rules or {"harness": False}
-    return {"project": project, "test_rules": current}
+    current = store.load_manifest(project).test_rules or {}
+    return {"project": project, "test_rules": {**_RULE_DEFAULTS, **current}}
+
+
+_RULE_DEFAULTS = {"harness": False, "acceptance": False}
+
+
+def get_acceptance_context(store: ProjectStore, project: str, ident: str | None,
+                           harness: str | None = None) -> dict:
+    """An acceptance author's read for one B (PU e4755074, Q8.2). T1 on
+    arcanum: blind authors given the B subtree passed 2-4 of 8; given the
+    harness and the answer-shape S it reads, 8 of 9. Mechanical: the B, its
+    depends_on, the harness S by name, and what that harness depends on or
+    mentions, one hop."""
+    try:
+        b = parse(str(ident or ""))
+    except InvalidIdentifier:
+        raise ServiceError("'id' must be a behaviour entry, e.g. B-12")
+    graph = store.load_graph(project)
+    found = graph.get(b)
+    if b.layer != BEHAVIOUR or found is None or graph.superseded_by(b) is not None:
+        raise ServiceError(f"{ident} is not a live behaviour entry")
+    tests = [graph.get(t) for t in graph.children(b) if t.layer == TEST]
+    names = [harness] if harness else sorted(
+        {n for t in tests if (n := bodies.harness_named(t.body)) and n != "none"})
+    declaring = {n: [e for e in graph.entries() if e.id.layer == SPEC
+                     and n in bodies.harness_declared(e.body)] for n in names}
+    held = sorted({e.id for es in declaring.values() for e in es}, key=sort_key)
+    reads: set[Identifier] = set()
+    for i in held:
+        e = graph.get(i)
+        reads.update(e.depends_on)
+        for m in bodies.parse(e.body or "", SPEC).id_mentions:
+            try:
+                reads.add(parse(m))
+            except InvalidIdentifier:
+                pass
+    live = lambda ids: [_entry_view(graph.get(i), full=True) for i in sorted(ids, key=sort_key)
+                        if graph.get(i) is not None and graph.superseded_by(i) is None]
+    return {
+        "project": project,
+        "behaviour": _entry_view(found, full=True),
+        "depends_on": live(found.depends_on),
+        "harness": live(held),
+        "harness_reads": live(i for i in reads if i not in held and i.layer == SPEC),
+        "scenarios": sorted((str(t.id) for t in tests), key=lambda s: sort_key(parse(s))),
+        "unresolved": [n for n, es in declaring.items() if not es],
+    }
 
 
 def set_test_rules(store: ProjectStore, project: str, body: dict,
                    now_fn: Callable[[], float] = time.time, actor: str = "unknown") -> dict:
     """Turn the project's rules for new test entries on or off (Andrey
-    12-27, PU e1cef87b). A person's decision: /actions, never /tools, so no
-    agent can lift the rule it is held to."""
-    harness = body.get("harness")
-    if not isinstance(harness, bool):
-        raise ServiceError("'harness' must be true or false")
+    12-27, PU e1cef87b; `acceptance` PU e4755074). A person's decision:
+    /actions, never /tools, so no agent can lift the rule it is held to. Each
+    switch is optional; one not given keeps its value."""
+    given = {k: body[k] for k in _RULE_DEFAULTS if k in body}
+    if not given:
+        raise ServiceError(f"give at least one of {sorted(_RULE_DEFAULTS)}")
+    for k, v in given.items():
+        if not isinstance(v, bool):
+            raise ServiceError(f"'{k}' must be true or false")
+    current = store.load_manifest(project).test_rules or {}
     note = body.get("note") if isinstance(body.get("note"), str) else ""
-    stored = store.set_test_rules(project, {"harness": harness, "note": note,
-                                            "actor": actor, "at": now_fn()})
+    stored = store.set_test_rules(project, {
+        **_RULE_DEFAULTS, **{k: current[k] for k in _RULE_DEFAULTS if k in current}, **given,
+        "note": note, "actor": actor, "at": now_fn()})
     return {"project": project, "test_rules": stored}
 
 
@@ -4457,12 +4562,7 @@ def list_modules(store: ProjectStore, project: str) -> dict:
         ],
         # A contract nothing says how to falsify. The drawdown work list,
         # and the one report here with no other home.
-        "untested": [
-            str(e.id)
-            for e in graph.entries()
-            if e.id.layer == SPEC
-            and not any(c.layer == TEST for c in graph.children(e.id))
-        ],
+        "untested": [str(i) for i in untested_ids(graph, acceptance_on(manifest))],
         # A test file judging a contract nobody built. Ordinary while tests
         # run ahead of the code -- which is the intended order -- and worth
         # seeing when it stops being temporary.
