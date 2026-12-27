@@ -4057,6 +4057,10 @@ def get_test_rules(store: ProjectStore, project: str) -> dict:
 
 _RULE_DEFAULTS = {"harness": False, "acceptance": False}
 
+# Forge's C writes its frozen, generated S-level tests here (forge 12-27); a
+# module map declaring a path under it would hand that file to a unit.
+BUILD_TESTS_PREFIX = "tests/forge/"
+
 
 def get_acceptance_context(store: ProjectStore, project: str, ident: str | None,
                            harness: str | None = None) -> dict:
@@ -4071,8 +4075,13 @@ def get_acceptance_context(store: ProjectStore, project: str, ident: str | None,
         raise ServiceError("'id' must be a behaviour entry, e.g. B-12")
     graph = store.load_graph(project)
     found = graph.get(b)
-    if b.layer != BEHAVIOUR or found is None or graph.superseded_by(b) is not None:
-        raise ServiceError(f"{ident} is not a live behaviour entry")
+    if b.layer != BEHAVIOUR or found is None:
+        raise ServiceError(f"{ident} is not a behaviour entry")
+    if graph.superseded_by(b) is not None:
+        head = live_successor(graph, b)
+        raise ServiceError(f"{b} is retired" + (
+            f"; its live successor is {head} -- ask for that" if head in graph
+            else " and has no live successor"))
     tests = [graph.get(t) for t in graph.children(b) if t.layer == TEST]
     names = [harness] if harness else sorted(
         {n for t in tests if (n := bodies.harness_named(t.body)) and n != "none"})
@@ -4460,6 +4469,10 @@ def declare_module(
         path = row.get("path")
         if not isinstance(path, str) or not path.strip():
             raise ServiceError("'path' is required")
+        if path.strip().replace("\\", "/").lstrip("./").startswith(BUILD_TESTS_PREFIX):
+            raise ServiceError(
+                f"'{path.strip()}' is under {BUILD_TESTS_PREFIX}, where the build writes the "
+                "tests it generates from each S's Tests clause; no module map declares it")
         implements = row.get("implements")
         if implements is not None and not isinstance(implements, list):
             raise ServiceError("'implements' must be a list of spec identifiers")

@@ -197,3 +197,26 @@ def test_the_tool_and_the_rules_text_say_so():
     assert "set_test_rules" in {a["name"] for a in _actions()}
     text = bodies.rules_text()
     assert "acceptance" in text.lower() and "public surface" in text
+
+
+def test_a_retired_behaviour_names_its_live_successor(store, prompts):
+    """forge 12-27: B-01 of a real corpus was superseded, and the refusal
+    said only 'not a live behaviour entry'."""
+    mid = seed(store, prompts)
+    status, out = call(store, prompts, "POST", "/projects/m/amendments", {
+        "in_response_to": mid, "slice": "listings",
+        "entries": [{"layer": "B", "title": "A buyer can search listings fast",
+                     "body": "b", "derives_from": ["I-01"], "supersedes": "B-01"}]})
+    assert status == 200, out
+    status, out = call(store, prompts, "GET", "/projects/m/acceptance-context?id=B-01")
+    assert status == 400 and "B-02" in out["error"], out
+
+
+def test_no_module_map_declares_the_builds_generated_test_folder(store, prompts):
+    seed(store, prompts)
+    for path in ("tests/forge/S-01/test_x.py", "./tests/forge/a.py"):
+        status, out = call(store, prompts, "POST", "/projects/m/modules",
+                           {"path": path, "implements": ["S-01"]})
+        assert status == 400 and "tests/forge/" in out["error"], out
+    assert call(store, prompts, "POST", "/projects/m/modules",
+                {"path": "tests/test_forge_like.py", "implements": ["S-01"]})[0] == 200
