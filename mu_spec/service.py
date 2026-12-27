@@ -26,6 +26,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 import weakref
@@ -1111,6 +1112,38 @@ def _contracts(store: ProjectStore, project: str, shipped, keys=None,
     return out
 
 
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+# Words every interface repeats; a change "removing" one names nothing.
+_COMMON = frozenset(
+    "def class return None True False self cls str int float bool dict list tuple set "
+    "bytes Optional Any type async await import from const let var function export "
+    "interface number string boolean void null undefined raise Errors Imports".split())
+
+
+def tests_naming_changed(existing, successors, still_live, already) -> list[str]:
+    """Live tests outside `already` whose body names a superseded spec's
+    retired id, or a name its interface declared and its successor's no
+    longer does (V3, 12-27: the stale-consumer cases no edge reaches).
+    Reported only: a name match is a heuristic, so it never refuses."""
+    by_id = {e.id: e for e in existing}
+    names: set[str] = set()
+    for old_id, new in successors.items():
+        old = by_id.get(old_id)
+        if old is None or old_id.layer != SPEC or new.preserves_interface:
+            continue
+        before = set(_NAME.findall(bodies.interface_text(old.body, SPEC)))
+        after = set(_NAME.findall(bodies.interface_text(new.body, SPEC)))
+        names |= {n for n in before - after if n not in _COMMON}
+        names.add(str(old_id))
+    if not names:
+        return []
+    pattern = re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, sorted(names))) + r")(?![\w-])")
+    return sorted(
+        {str(e.id) for e in still_live
+         if e.id.layer == TEST and str(e.id) not in already and pattern.search(e.body or "")},
+        key=lambda i: sort_key(parse(i)))
+
+
 def tests_of_dependents(graph: Graph, changed) -> list[str]:
     """Tests judging an entry that depends, at any distance, on one of
     `changed`. Not the changed entries' own tests (`restate_or_keep`): the
@@ -1234,6 +1267,8 @@ def _submit_amendment(
     allocated: list[Identifier] = []
     soft_caps: list[list[dict]] = []
     kept_rules: list[int | None] = []
+    # Andrey 12-27 (PU e1cef87b): a person's per-project switch; new T only.
+    harness_required = bool((store.load_manifest(project).test_rules or {}).get("harness"))
     for position, item in enumerate(items):
         if not isinstance(item, dict):
             raise ServiceError(f"entries[{position}] must be an object")
@@ -1290,6 +1325,12 @@ def _submit_amendment(
                      bodies.PURPOSE_CAPS[1]))
                 if now > hard and now > was
             ]
+        if (layer == TEST and reaffirm_rules is None and harness_required
+                and not bodies.names_harness(str(item.get("body") or ""))):
+            refusals.append(
+                f"this project's test rules require a `{bodies.HARNESS}` line naming what the "
+                "scenario runs in -- a fixture, launcher, store builder or fake a spec entry "
+                f"declares, or `{bodies.HARNESS} none` when it only calls its parent's interface")
         if refusals:
             raise ServiceError(f"entries[{position}]: " + "; ".join(refusals))
         soft_caps.append(soft)
@@ -1605,6 +1646,8 @@ def _submit_amendment(
     # and through its successor (a carried one), so both are walked from.
     consumer_tests = tests_of_dependents(
         prospective, [*successors, *(e.id for e in successors.values())])
+    naming_changed = tests_naming_changed(
+        existing, successors, still_live, set(restate_or_keep) | set(consumer_tests))
 
     to_close = [cite_id] if closes else []
     if listed:
@@ -1726,6 +1769,10 @@ def _submit_amendment(
         # Tests of the entries depending on what this retires, at any
         # distance: their fixtures may assert what the change removed.
         "tests_of_dependents": consumer_tests,
+        # Andrey 12-27 (PU e1cef87b), reported only, a heuristic: live tests
+        # that neither judge the changed spec nor its consumers but still name
+        # its retired id or a name its interface no longer declares.
+        "tests_naming_changed": naming_changed,
         # M5, reported only: an edge from this write into a slice that was in
         # the same wave as its own. Only this moment can show it -- the edge
         # itself moves the slice down a wave, so no later report sees it.
@@ -3948,6 +3995,25 @@ def rollback_tickets(
 # itself is a person's (withheld from /tools); using it is an agent's.
 
 _PERSON_LAYERS = (INTENT, BEHAVIOUR, ARCHITECTURE)
+
+
+def get_test_rules(store: ProjectStore, project: str) -> dict:
+    current = store.load_manifest(project).test_rules or {"harness": False}
+    return {"project": project, "test_rules": current}
+
+
+def set_test_rules(store: ProjectStore, project: str, body: dict,
+                   now_fn: Callable[[], float] = time.time, actor: str = "unknown") -> dict:
+    """Turn the project's rules for new test entries on or off (Andrey
+    12-27, PU e1cef87b). A person's decision: /actions, never /tools, so no
+    agent can lift the rule it is held to."""
+    harness = body.get("harness")
+    if not isinstance(harness, bool):
+        raise ServiceError("'harness' must be true or false")
+    note = body.get("note") if isinstance(body.get("note"), str) else ""
+    stored = store.set_test_rules(project, {"harness": harness, "note": note,
+                                            "actor": actor, "at": now_fn()})
+    return {"project": project, "test_rules": stored}
 
 
 def get_delegation(store: ProjectStore, project: str) -> dict:

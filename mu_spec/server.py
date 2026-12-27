@@ -1299,6 +1299,20 @@ def _tools() -> list[dict[str, Any]]:
             ("project",),
         ),
         tool(
+            "get_test_rules",
+            "This project's rules for NEW test entries. `test_rules.harness` "
+            "true means every new or rewritten T must carry a `Harness:` line "
+            "naming what the scenario runs in (a fixture, launcher, store "
+            "builder or fake a spec entry declares, or `Harness: none`); a T "
+            "without it is refused. Stored entries are never checked. Who set "
+            "it (`actor`), when (`at`) and why (`note`). Setting it is a "
+            "person's decision and is not offered here.",
+            "GET",
+            "/projects/{project}/test-rules",
+            {"project": s},
+            ("project",),
+        ),
+        tool(
             "get_delegation",
             "Whether a person has delegated Ship for this project to agents: "
             "`delegation.enabled`, with who granted or revoked it (`actor`), "
@@ -1705,6 +1719,25 @@ def _actions() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "set_test_rules",
+            "description": (
+                "Turn this project's rules for new test entries on or off: "
+                "`harness` true makes mu-spec refuse a new or rewritten T "
+                "without a `Harness:` line (PU e1cef87b: an undeclared harness "
+                "was the one T feature that predicted implementation faults). "
+                "Existing T stay valid. A person's decision, so never a tool: "
+                "an agent could otherwise lift the rule it is held to."
+            ),
+            "method": "POST",
+            "path": "projects/{project}/test-rules",
+            "input_schema": {
+                "type": "object",
+                "properties": {"harness": {"type": "boolean"},
+                               "note": {"type": "string"}},
+                "required": ["harness"],
+            },
+        },
+        {
             "name": "set_delegation",
             "description": (
                 "Grant or revoke agents' standing leave to cut and Ship this "
@@ -1834,6 +1867,8 @@ _ROUTES: list[tuple[str, "re.Pattern[str]", str]] = [
     # Delegated Ship (M33, D2). The grant is a person's and is withheld from
     # the tool manifest; reading it and using it are offered to an agent.
     ("POST", re.compile(rf"^/projects/{_P}/delegation$"), "set_delegation"),
+    ("POST", re.compile(rf"^/projects/{_P}/test-rules$"), "set_test_rules"),
+    ("GET", re.compile(rf"^/projects/{_P}/test-rules$"), "get_test_rules"),
     ("GET", re.compile(rf"^/projects/{_P}/delegation$"), "get_delegation"),
     ("POST", re.compile(rf"^/projects/{_P}/auto_ship$"), "auto_ship"),
     # Where this project's tickets go. One route, both methods: the write is a
@@ -2443,6 +2478,12 @@ def _handle(
 
         if name == "get_delegation":
             return 200, JSON, json.dumps(service.get_delegation(store, project))
+
+        if name == "get_test_rules":
+            return 200, JSON, json.dumps(service.get_test_rules(store, project))
+
+        if name == "set_test_rules":
+            return 200, JSON, json.dumps(service.set_test_rules(store, project, body, now_fn, actor))
 
         if name == "set_delegation":
             return 200, JSON, json.dumps(
