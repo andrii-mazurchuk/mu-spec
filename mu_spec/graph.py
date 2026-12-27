@@ -62,12 +62,13 @@ class Entry:
     # append-only: the superseded entry stays in the file and stays
     # retrievable, it just stops participating in the live graph.
     supersedes: Identifier | None = None
-    # Declared by the author of a supersession, never inferred: the
-    # replacement changes nothing an entry pointing at the old one consumed --
-    # a reworded sentence, a stated exemption, an added dependency. Edges into
-    # the retired entry then resolve to this one instead of stranding. The
-    # call is a judgement about meaning, recorded the way an issue's
-    # additive/semantic kind is; getting it wrong is the author's to answer for.
+    # The replacement changes nothing an entry pointing at the old one
+    # consumed, so edges into the retired entry resolve to this one instead of
+    # stranding. Since MS-30 (12-19) it is COMPUTED on a new supersession: the
+    # body is identical, or its interface (Imports/Errors lines and every code
+    # fence) is. Before MS-30 it was the author's declaration, and many such
+    # claims were false (PU e1cef87b, V3: dark 52/276, arcanum 98/171), so an
+    # old `True` is not evidence that the interface held.
     preserves_interface: bool = False
     # MS-30 (C-Q6): what the author claimed. Recorded, never acted on; since
     # MS-30 `preserves_interface` on a new supersession is computed.

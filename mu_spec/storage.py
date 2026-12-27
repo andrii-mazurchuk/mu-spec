@@ -415,6 +415,11 @@ class Manifest:
     # of shipped units (M33, D2): {enabled, note, actor, at}. None = never
     # granted, which reads as off. Beside repo and labels for their reason.
     delegation: dict | None = None
+    # A person's rules for this project's NEW test entries (Andrey 12-27, PU
+    # e1cef87b): {harness, note, actor, at}. `harness` true = a new T must
+    # carry a `Harness:` line. None = never set, which reads as off; stored
+    # entries are never checked against it.
+    test_rules: dict | None = None
 
     def slice_of(self, identifier: Identifier) -> str | None:
         for name, sl in self.slices.items():
@@ -469,6 +474,7 @@ class Manifest:
                 "labels": list(self.labels),
                 "pickup": list(self.pickup),
                 "delegation": self.delegation,
+                "test_rules": self.test_rules,
             },
             indent=2,
         )
@@ -495,6 +501,7 @@ class Manifest:
             labels=tuple(raw.get("labels") or ()),
             pickup=tuple(raw.get("pickup") or ()),
             delegation=raw.get("delegation") if isinstance(raw.get("delegation"), dict) else None,
+            test_rules=raw.get("test_rules") if isinstance(raw.get("test_rules"), dict) else None,
         )
 
 
@@ -730,6 +737,13 @@ class ProjectStore:
         manifest.delegation = dict(delegation)
         self.save_manifest(project, manifest)
         return manifest.delegation
+
+    def set_test_rules(self, project: str, rules: dict) -> dict:
+        """Replace this project's rules for new test entries, as delegation."""
+        manifest = self.load_manifest(project)
+        manifest.test_rules = dict(rules)
+        self.save_manifest(project, manifest)
+        return manifest.test_rules
 
     # -- identifier allocation ----------------------------------------------
 

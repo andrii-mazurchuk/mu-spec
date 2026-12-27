@@ -264,7 +264,7 @@ SECTIONS = {
         "drop": ["Forced by", "Free choices", "module line (rendered)", "provenance notes"]},
     TEST: {
         "required": [],
-        "keep": ["Catches", "Arrange", "Assert"],
+        "keep": ["Catches", "Harness", "Arrange", "Assert"],
         "drop": ["File (rendered)", "Reachability", "provenance notes"]},
 }
 
@@ -287,7 +287,26 @@ def rules_text() -> str:
         if s["drop"]:
             line += " Drop: " + ", ".join(s["drop"]) + "."
         out.append(line)
+    out += ["",
+            f"- {HARNESS} the one line naming what a test scenario runs in: a fixture, launcher, store "
+            "builder or fake that a spec entry declares, or `Harness: none` when it only calls its "
+            "parent's interface in-process. Required on every new test entry in a project whose "
+            "test rules turn it on (get_test_rules); never assume processes, ports, sockets, sleeps, "
+            "browsers or a live-store copy the line does not name.",
+            "- Test cost: check a promise at the smallest scale that can fail it -- sample the largest "
+            "case plus a few instead of sweeping every value; a small store for in-process properties; "
+            "ask the system for a free port, never a fixed one, so tests run in parallel; never re-run "
+            "another check inside Arrange; one scenario under about a minute."]
     return "\n".join(out) + "\n"
+
+
+HARNESS = "Harness:"
+
+
+def names_harness(body: str) -> bool:
+    """A line starting `Harness:` with something after it (Andrey 12-27)."""
+    return any(l.strip().startswith(HARNESS) and l.strip()[len(HARNESS):].strip()
+               for l in (body or "").splitlines())
 
 
 def cap_check(layer: str, title: str, body: str, purpose: str) -> tuple[list[str], list[dict]]:
