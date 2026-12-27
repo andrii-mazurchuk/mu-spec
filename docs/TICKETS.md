@@ -193,6 +193,36 @@ recreated.
 GitHub's REST API can't delete issues, and nothing here asks to. Closing is the only
 way an issue is ever revoked.
 
+### 4a. Withdrawal issues: removing what the spec dropped (PU f1e29f85, Andrey 12-27)
+
+A unit can leave the cut after its work merged, or while somebody holds it. Closing
+cannot undo merged code, so Ship opens a **withdrawal issue** asking for the removal.
+That keeps the codebase free of what the spec no longer says, which would otherwise
+confuse every later reader.
+
+**When one is opened.** The unit's issue is closed `completed`, or is open and picked
+up, and the unit left something behind. That means one of:
+- a file in its last write set that no unit in the cut declares;
+- an entry of its contract that was retired with no live successor.
+
+A test unit split into parts that still carry its files is a rename, so it gets no
+withdrawal issue. Each issue number is checked once and never re-read. A unit settled
+as gone before this existed is checked on the next press, which is the backfill.
+
+**What it carries.**
+- Title: `<key>: withdrawn after #N`.
+- Body: the retired entries (with a successor where one exists), the orphaned files,
+  and the instruction "remove that code and those tests, or close with the reason they
+  are still needed".
+- Labels: `mu-spec:<anchor>`, `kind:withdrawal`, and the project's labels.
+- Machine block: `{key: "<key>!withdrawn", anchor, project, kind: "withdrawal", repo,
+  cut_seq, batch, withdrawn_after: N, claimed, remove: [paths], retired: [{id,
+  successor}], blocked_by: []}`.
+
+**Its life.** Ship never closes it while the unit stays out. If the unit comes back
+into the cut and nobody has taken the issue, Ship closes it `not_planned`. The press
+result reports `withdrawals` and `orphan_paths`.
+
 ## 5. Waves: the horizon
 
 Ship takes a **horizon N**: the number of build-order waves to create issues for in this
@@ -424,6 +454,15 @@ consumer's parser ignores unknown fields.
     closed `completed`; a merged original does not satisfy a key whose follow-up is open.
     forge does not read native `blocked_by` links. Ship's half: a follow-up always
     carries a later `cut_seq` (§5).
+12. **Withdrawal issues** (§4a, added 2026-12-27; *forge build pending*). Admit an issue
+    labelled `kind:withdrawal`. Its work is removal:
+    - delete every path in `remove`;
+    - remove the code and tests that serve only the `retired` entries with no successor;
+    - keep whatever a live unit still declares.
+    Close it `completed` when merged. Close it with a comment when something must stay,
+    giving the reason. `claimed: true` means the original issue `withdrawn_after` is
+    still open with you: stop that work first. The key `<key>!withdrawn` is not a unit
+    key, and nothing waits on it.
 
 ## 9. The loop back: findings and stops
 

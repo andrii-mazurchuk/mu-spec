@@ -61,6 +61,36 @@ ROLLBACK = "rollback"
 # overwrite. `completed` is somebody else's word and is never touched.
 WITHDRAWN = "not_planned"
 
+# A withdrawal issue's record key (PU f1e29f85): the unit's key plus this.
+# Not identifier-shaped, so it is never adopted as the unit's own issue or
+# its follow-up, and Ship never closes it as a unit gone from the cut.
+WITHDRAWAL_SUFFIX = "!withdrawn"
+
+
+def _withdrawal_text(key: str, of: int, claimed: bool, retired: list[dict],
+                     orphans: list[str], block: dict) -> tuple[str, str]:
+    """Title and body of a withdrawal issue: what the spec dropped and what
+    must leave the codebase with it."""
+    how = (f"its work is still open in #{of}" if claimed
+           else f"its work merged in #{of}")
+    lines = [f"> **Withdrawn after #{of}.** The specification no longer has unit `{key}`; "
+             f"{how}, and part of it is now left behind. Remove the code and the tests "
+             "below -- no later reader should find what the spec dropped -- or close this "
+             "issue with the reason they are still needed.", ""]
+    gone = [r for r in retired if r["successor"] is None]
+    moved = [r for r in retired if r["successor"] is not None]
+    if gone:
+        lines += ["## Entries retired with no successor", ""]
+        lines += [f"- `{r['id']}`" for r in gone] + [""]
+    if moved:
+        lines += ["## Entries now held elsewhere (keep what they still need)", ""]
+        lines += [f"- `{r['id']}` -> `{r['successor']}`" for r in moved] + [""]
+    if orphans:
+        lines += ["## Files no unit in the cut declares", ""]
+        lines += [f"- `{p}`" for p in orphans] + [""]
+    lines += ["```json", json.dumps(block, indent=2), "```"]
+    return f"{key}: withdrawn after #{of}", "\n".join(lines)
+
 # The `keys` an emission record says its unit keys are: lineage roots.
 LINEAGE = "lineage"
 
@@ -1354,6 +1384,11 @@ def emit(
     issues: dict[str, dict] = dict(live)
     # Whether a settled marker was set or cleared, so the record carries it.
     marks = {"changed": False}
+    # PU f1e29f85: withdrawal issues opened this press, and every file found
+    # in a dropped unit's last write set that no unit in the cut declares.
+    withdrawals: list[dict] = []
+    orphan_paths: set[str] = set()
+    cut_files: list[set] = []
     # Implementation key -> the number of its test unit's follow-up, when this
     # press followed it up because the tests moved after it merged (T-623).
     retests: dict[str, int] = {}
@@ -1681,6 +1716,57 @@ def emit(
         if not any(e["key"] == key for e in edited):
             edited.append({"key": key, "number": mine["number"], "url": mine.get("url", "")})
 
+    def declared() -> set:
+        """Every file a unit in this cut may write, read once and only when a
+        dropped unit's work needs comparing against it."""
+        if not cut_files:
+            found: set = set()
+            for k in order:
+                try:
+                    found |= set((fetch(k) or {}).get("write_set") or ())
+                except (ValueError, KeyError, TypeError):
+                    pass  # an unrenderable unit is reported by its own pass
+            cut_files.append(found)
+        return cut_files[0]
+
+    def withdraw_left(key: str, number: int, body: str, claimed: bool) -> None:
+        """PU f1e29f85: a unit gone from the cut whose work merged (or is held)
+        gets an issue asking for what it left behind to be removed -- only when
+        something is: a file no unit in the cut declares, or an entry retired
+        with no live successor. A split test unit whose parts carry its files
+        leaves nothing. Checked once per issue number; never re-read after."""
+        wkey = key + WITHDRAWAL_SUFFIX
+        if wkey in issues or issues.get(key, {}).get("withdrawal_checked") == number:
+            return
+        issues[key] = {**issues[key], "withdrawal_checked": number}
+        marks["changed"] = True
+        dead = retired or {}
+        gone_entries = [{"id": e, "successor": dead[e]} for e in _entries_of(body) if e in dead]
+        orphans = sorted(p for p in _write_paths(body) if p not in declared())
+        if not orphans and all(r["successor"] for r in gone_entries):
+            return
+        orphan_paths.update(orphans)
+        anchor = anchor_of(key)
+        block = {"key": wkey, "anchor": anchor, "project": project, "kind": "withdrawal",
+                 "repo": repo, "cut_seq": cut_seq, "batch": batch, "withdrawn_after": number,
+                 "claimed": claimed, "remove": orphans, "retired": gone_entries,
+                 "blocked_by": []}
+        title, text = _withdrawal_text(key, number, claimed, gone_entries, orphans, block)
+        sent = [f"{LABEL_NAMESPACE}:{anchor}", "kind:withdrawal", *labels]
+        try:
+            issue = client.create_issue(repo, title, text, sent)
+        except GitHubError as exc:
+            failed.append({"key": wkey, "reason": f"withdrawal after #{number} not created: {exc}"})
+            issues[key] = {k: v for k, v in issues[key].items() if k != "withdrawal_checked"}
+            return
+        check_labels(wkey, issue, sent)
+        issues[wkey] = {"id": issue.id, "number": issue.number, "url": issue.url,
+                        "fingerprint": "withdrawal", "batch": batch, "written": batch,
+                        "labels": sent, "withdrawal_of": number}
+        withdrawals.append({"key": key, "number": issue.number, "url": issue.url,
+                            "withdrawn_after": number, "remove": orphans,
+                            "retired": gone_entries})
+
     closed: dict[str, int] = {}
     now_wired = {p for p in wired_before if all(k in issues for k in p.split("<-"))}
     try:
@@ -1688,12 +1774,35 @@ def emit(
         gone = sorted((k for k in live if k not in in_cut and only is None),
                       key=lambda k: -int(live[k].get("number") or 0))
         for key in gone:
+            if key.endswith(WITHDRAWAL_SUFFIX):
+                # Ship's own removal request. Left open while its unit stays
+                # out; closed, if nobody took it, once the unit is back.
+                if key[: -len(WITHDRAWAL_SUFFIX)] in in_cut and look(key)[0] is None:
+                    try:
+                        client.close_issue(repo, int(live[key]["number"]))
+                    except (GitHubError, TypeError, ValueError) as exc:
+                        failed.append({"key": key, "reason": f"could not be withdrawn: {exc}"})
+                    else:
+                        closed[key] = int(live[key]["number"])
+                        withdrawn.append({"key": key, "number": closed[key]})
+                        issues.pop(key, None)
+                continue
+            number = int(live[key].get("number") or 0)
             reason = still_settled(key, "gone")
             if reason is not None:
                 settled.append({"key": key, "number": live[key].get("number"),
                                 "reason": f"gone from the cut, not closed: closed as "
                                           f"{reason} by someone else -- left alone"})
                 frozen.add(key)
+                # Backfill: a unit settled as gone before withdrawals existed.
+                if (reason == "completed" and key + WITHDRAWAL_SUFFIX not in issues
+                        and issues[key].get("withdrawal_checked") != number):
+                    try:
+                        body = client.issue_state(repo, number).get("body") or ""
+                    except (GitHubError, TypeError, ValueError, AttributeError):
+                        body = None
+                    if body is not None:
+                        withdraw_left(key, number, body, claimed=False)
                 tick("withdrawing")
                 continue
             why, _state = look(key)
@@ -1703,6 +1812,11 @@ def emit(
                      "reason": f"gone from the cut, not closed: {why}"})
                 if _state.get("state") == "closed":
                     settle(key, "gone", _state)
+                if _state.get("body") is not None and (
+                        _state.get("state") != "closed"
+                        or _state.get("state_reason") == "completed"):
+                    withdraw_left(key, number, _state["body"],
+                                  claimed=_state.get("state") != "closed")
                 frozen.add(key)
                 tick("withdrawing")
                 continue
@@ -2108,6 +2222,8 @@ def emit(
         "created": created,
         "edited": edited,
         "withdrawn": withdrawn,
+        "withdrawals": withdrawals,
+        "orphan_paths": sorted(orphan_paths),
         "touched": touched,
         "settled": settled,
         "follow_ups": follow_ups,
