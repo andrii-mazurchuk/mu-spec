@@ -51,9 +51,11 @@ import re
 from pathlib import Path
 from typing import Callable
 
+from mu_spec.gates import untested_ids
 from mu_spec.graph import Graph
+from mu_spec import body as bodies
 from mu_spec.identifiers import (
-    SPEC, TEST, Identifier, InvalidIdentifier, parse, sort_key,
+    ARCHITECTURE, BEHAVIOUR, SPEC, TEST, Identifier, InvalidIdentifier, parse, sort_key,
 )
 from mu_spec.storage import Manifest, memo_file
 from mu_spec.waves import Schedule, schedule_edges
@@ -680,6 +682,41 @@ def _edges(units: list[Unit], graph: Graph) -> tuple[dict[str, tuple[str, ...]],
         # Its whole test unit, or every part of a split one (MS-67).
         out[unit.key].update(mates(unit.key, out))
 
+    # The same rule one layer up (B+C, PU e4755074). An acceptance unit is
+    # anchored on the behaviour its tests check, so it shares an anchor with
+    # no implementation unit and `mates` never pairs it. It goes first, as
+    # every test unit does: before each implementation unit under its B
+    # (B -> A -> S), and before the unit building the harness its tests name
+    # (`Harness <name>:` in a spec body) -- tests before the code they use,
+    # which is also what keeps a harness that depends on the code under test
+    # from closing a loop. Only acceptance tests create these units, so a
+    # project without the switch gets no new edge.
+    acceptance: dict[Identifier, list[str]] = {}
+    for unit in units:
+        if unit.tests and unit.anchor.layer == BEHAVIOUR:
+            acceptance.setdefault(unit.anchor, []).append(unit.key)
+    if acceptance:
+        builds = {u.anchor: u.key for u in units if not u.tests}
+        harness = {}
+        for e in graph.entries():
+            if e.id.layer == SPEC:
+                for name in bodies.harness_declared(e.body):
+                    harness.setdefault(name, set()).add(e.id)
+        for b, keys in acceptance.items():
+            under, todo = set(), [b]
+            while todo:
+                for child in graph.children(todo.pop()):
+                    if child.layer == ARCHITECTURE:
+                        todo.append(child)
+                    elif child.layer == SPEC:
+                        under.add(child)
+            for t in graph.children(b):
+                if t.layer == TEST:
+                    under |= harness.get(bodies.harness_named(graph.get(t).body) or "", set())
+            for s in under:
+                if s in builds:
+                    out[builds[s]].update(keys)
+
     return (
         {k: tuple(sorted(v)) for k, v in out.items()},
         sorted(dangling, key=sort_key),
@@ -716,14 +753,7 @@ def project(manifest: Manifest, graph: Graph, lineage: bool = True,
             key=sort_key,
         )
     )
-    untested = tuple(
-        sorted(
-            (e.id for e in graph.entries()
-             if e.id.layer == SPEC
-             and not any(c.layer == TEST for c in graph.children(e.id))),
-            key=sort_key,
-        )
-    )
+    untested = tuple(untested_ids(graph, bool((manifest.test_rules or {}).get("acceptance"))))
     # A test unit nothing follows. Read off the edges that were just built
     # rather than recomputed, so the two can never disagree.
     followed = {k for targets in edges.values() for k in targets}

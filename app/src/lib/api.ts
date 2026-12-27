@@ -52,7 +52,7 @@ export const write = {
   setRepo: (p: string, repo: string | null) => post(`projects/${enc(p)}/repo`, { repo }),
   setLabels: (p: string, labels: string[], pickup?: string[]) => post(`projects/${enc(p)}/labels`, pickup ? { labels, pickup } : { labels }),
   setDelegation: (p: string, enabled: boolean) => post(`projects/${enc(p)}/delegation`, { enabled }),
-  setTestRules: (p: string, harness: boolean) => post(`projects/${enc(p)}/test-rules`, { harness }),
+  setTestRules: (p: string, rules: { harness?: boolean; acceptance?: boolean }) => post(`projects/${enc(p)}/test-rules`, rules),
   ship: (p: string, body: ShipBody) => post(`projects/${enc(p)}/emit`, body),
   // the spec view (lib/view writeView): ask for a regeneration; mark changes read up to generation n
   viewRegenerate: (p: string) => post(`projects/${enc(p)}/view/requests`, { kind: "regenerate" }),
@@ -92,6 +92,7 @@ export type ProjectData = {
   emission: ShipState
   delegation: boolean
   harness: boolean
+  acceptance: boolean
   ships: Event[]
 }
 
@@ -117,7 +118,7 @@ async function fetchProject(project: string): Promise<{ data: ProjectData; faile
     soft<{ delegation: { enabled: boolean } }>(`${base}/delegation`, { delegation: { enabled: false } }),
     soft<{ events: Event[] }>(`${base}/events?kind=tickets_emitted&limit=all`, { events: [] }),
     soft<{ events: Event[] }>(`${base}/events?kind=ship_failed&limit=all`, { events: [] }),
-    soft<{ test_rules: { harness: boolean } }>(`${base}/test-rules`, { test_rules: { harness: false } }),
+    soft<{ test_rules: { harness: boolean; acceptance?: boolean } }>(`${base}/test-rules`, { test_rules: { harness: false, acceptance: false } }),
   ])
   return {
     failed,
@@ -139,6 +140,7 @@ async function fetchProject(project: string): Promise<{ data: ProjectData; faile
       emission,
       delegation: !!delegation.delegation?.enabled,
       harness: !!testRules.test_rules?.harness,
+      acceptance: !!testRules.test_rules?.acceptance,
       ships: [...(done.events ?? []), ...(broke.events ?? [])].sort((a, b) => b.at - a.at),
     },
   }

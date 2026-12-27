@@ -40,7 +40,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** The project's data, or an empty stand-in so a view can render its frame before anything arrives. */
 const EMPTY: ProjectData = {
   project: "", spine: [], gates: null, waves: [], slices: [], issues: [], requests: [], modules: { modules: [], untested: [], unimplemented_tests: [], uncovered_tests: [] },
-  proposal: null, units: { cut: null, drift: null, live: null }, cuts: [], repo: null, labels: [], pickup: [], emission: { running: false, phase: "done" }, delegation: false, harness: false, ships: [],
+  proposal: null, units: { cut: null, drift: null, live: null }, cuts: [], repo: null, labels: [], pickup: [], emission: { running: false, phase: "done" }, delegation: false, harness: false, acceptance: false, ships: [],
 }
 function useData() { const s = useStore(); return { s, d: s.data ?? EMPTY, p: s.project ?? "" } }
 
@@ -698,7 +698,8 @@ function Ship() {
           <span />
         </>}
         <span className="col-span-3 flex items-center gap-2"><Checkbox id="ship-delegate" checked={d.delegation} disabled={!!off} onCheckedChange={v => { const want = v === true; void said(write.setDelegation(p, want), x => x.delegation?.enabled ? "Ship delegated: agents may ship S/T repairs of units already out." : "Delegation revoked: only this button ships.", undefined, x => ({ delegation: !!x.delegation?.enabled }), now => now.delegation === want) }} /><Label htmlFor="ship-delegate">Delegate to agents (S/T repairs of shipped units, every gate green)</Label></span>
-        <span className="col-span-3 flex items-center gap-2"><Checkbox id="test-harness" checked={d.harness} disabled={!!off} onCheckedChange={v => { const want = v === true; void said(write.setTestRules(p, want), x => x.test_rules?.harness ? "New test entries must name their harness (a Harness: line)." : "Harness line no longer required on new test entries.", undefined, x => ({ harness: !!x.test_rules?.harness }), now => now.harness === want) }} /><Label htmlFor="test-harness">Require a Harness: line on new test entries</Label></span>
+        <span className="col-span-3 flex items-center gap-2"><Checkbox id="test-harness" checked={d.harness} disabled={!!off} onCheckedChange={v => { const want = v === true; void said(write.setTestRules(p, { harness: want }), x => x.test_rules?.harness ? "New test entries must name their harness (a Harness: line)." : "Harness line no longer required on new test entries.", undefined, x => ({ harness: !!x.test_rules?.harness }), now => now.harness === want) }} /><Label htmlFor="test-harness">Require a Harness: line on new test entries</Label></span>
+        <span className="col-span-3 flex items-center gap-2"><Checkbox id="test-acceptance" checked={d.acceptance} disabled={!!off} onCheckedChange={v => { const want = v === true; void said(write.setTestRules(p, { acceptance: want }), x => x.test_rules?.acceptance ? "Acceptance tests: new T derive from B; new S carry numbered Tests." : "Acceptance rules off: new T derive from S again.", undefined, x => ({ acceptance: !!x.test_rules?.acceptance }), now => now.acceptance === want) }} /><Label htmlFor="test-acceptance">Acceptance tests per behaviour (new T on B, numbered S Tests)</Label></span>
       </div>
       <p className="m-0 text-sm text-muted-foreground sm:hidden">{d.repo ?? "no repository"} · {HORIZONS.find(([k]) => k === horizonKey)?.[1]}</p>
       <Flash flash={flash} />

@@ -1305,12 +1305,32 @@ def _tools() -> list[dict[str, Any]]:
             "naming what the scenario runs in (a fixture, launcher, store "
             "builder or fake a spec entry declares, or `Harness: none`); a T "
             "without it is refused. Stored entries are never checked. Who set "
-            "it (`actor`), when (`at`) and why (`note`). Setting it is a "
-            "person's decision and is not offered here.",
+            "it (`actor`), when (`at`) and why (`note`). `test_rules.acceptance` "
+            "true (B+C) means: a new T derives from one B and checks its promise "
+            "on the public surface, no new T derives from an S, a new or "
+            "rewritten S carries a numbered `Tests:` clause, and `untested` "
+            "asks of B. Setting it is a person's decision and is not offered here.",
             "GET",
             "/projects/{project}/test-rules",
             {"project": s},
             ("project",),
+        ),
+        tool(
+            "get_acceptance_context",
+            "Everything an acceptance-test author reads for one behaviour "
+            "promise, in one call, bodies included: `behaviour` (the B), "
+            "`depends_on` (the B entries it depends on, as context, not under "
+            "test), `harness` (the S entries declaring the harness `Harness "
+            "<name>:` -- `harness` given, else every name its existing "
+            "acceptance tests' `Harness:` lines give), `harness_reads` (what "
+            "those S depend on or mention, one hop: the wire and the answer "
+            "shapes), `scenarios` (its live acceptance tests, so you do not "
+            "repeat one) and `unresolved` (named harnesses no live S declares). "
+            "Write tests against the public surface only, through that harness.",
+            "GET",
+            "/projects/{project}/acceptance-context",
+            {"project": s, "id": s, "harness": s},
+            ("project", "id"),
         ),
         tool(
             "get_delegation",
@@ -1916,6 +1936,7 @@ _ROUTES: list[tuple[str, "re.Pattern[str]", str]] = [
     ("POST", re.compile(rf"^/projects/{_P}/audits$"), "record_audit"),
     ("GET", re.compile(rf"^/projects/{_P}/entries/(?P<id>{_ID})$"), "entry"),
     ("GET", re.compile(rf"^/projects/{_P}/slice-context$"), "slice_context"),
+    ("GET", re.compile(rf"^/projects/{_P}/acceptance-context$"), "acceptance_context"),
     # `cuts` is a literal and an entry identifier is [A-Z]·[0-9]+, so the two
     # cannot collide -- but the literal is listed first regardless.
     ("GET", re.compile(rf"^/projects/{_P}/units/cuts$"), "list_cuts"),
@@ -2587,6 +2608,9 @@ def _handle(
             result = service.cut_units(store, project, body or {}, events, now_fn)
             return (200 if result["cut"] else 409), JSON, json.dumps(result)
 
+        if name == "acceptance_context":
+            return 200, JSON, json.dumps(service.get_acceptance_context(
+                store, project, query.get("id"), query.get("harness")))
         if name == "slice_context":
             if not query.get("slice"):
                 return 400, JSON, json.dumps({"error": "'slice' is required"})

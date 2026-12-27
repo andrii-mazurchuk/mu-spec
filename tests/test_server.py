@@ -1878,6 +1878,7 @@ def test_every_route_an_agent_could_call_is_declared(store, prompts):
         "plan": "get_plan",
         "audit": "audit_diff",
         "slice_context": "get_slice_context",
+        "acceptance_context": "get_acceptance_context",
         "review": "review_layer",
         "spine": "get_spine",
         "entry": "get_entry",

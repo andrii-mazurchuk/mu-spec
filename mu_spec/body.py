@@ -296,8 +296,58 @@ def rules_text() -> str:
             "- Test cost: check a promise at the smallest scale that can fail it -- sample the largest "
             "case plus a few instead of sweeping every value; a small store for in-process properties; "
             "ask the system for a free port, never a fixed one, so tests run in parallel; never re-run "
-            "another check inside Arrange; one scenario under about a minute."]
+            "another check inside Arrange; one scenario under about a minute.",
+            "",
+            "When a project's test rules turn `acceptance` on (B+C, PU e4755074), for new entries:",
+            "- An acceptance test derives from exactly one behaviour entry and checks its promise "
+            "on the public surface only (CLI, HTTP, /tools), never an internal symbol: 1-3 per "
+            "promise, the main path plus one per restricting clause. It arranges through a "
+            f"declared harness (`{HARNESS} <name>`), sits in the behaviour's slice, and asserts "
+            "shapes, rules and agreement between answers -- never amounts from live data. No new "
+            "test entry derives from a spec entry.",
+            f"- A spec entry carries `{TESTS}` with numbered items (`1.`, `2.`): its own test "
+            "definition, which the build turns into tests and cites as `S-n#k`.",
+            "- A harness is a spec entry's section `Harness <name>:` -- run kind, what exists "
+            "before Arrange, resources, helpers -- and depends on the spec entries defining the "
+            "wire and the answer shapes its helpers speak. A deployment fact in it is probed, "
+            "never assumed. get_acceptance_context serves an author the promise, the promises "
+            "it depends on, and the named harness with what it reads."]
     return "\n".join(out) + "\n"
+
+
+TESTS = "Tests:"
+_NUMBERED = re.compile(r"^\s*\d+[.)]\s+\S")
+_DECLARES = re.compile(r"^\s*Harness\s+([A-Za-z0-9_.-]+)\s*:")
+
+
+def has_tests_clause(body: str) -> bool:
+    """A `Tests:` line followed by at least one numbered item (`1.` or `1)`)
+    before the next blank-line-separated paragraph (Andrey 12-27, PU e4755074)."""
+    lines = (body or "").splitlines()
+    for at, line in enumerate(lines):
+        if line.strip() != TESTS:
+            continue
+        for item in lines[at + 1:]:
+            if not item.strip():
+                break
+            if _NUMBERED.match(item):
+                return True
+    return False
+
+
+def harness_declared(body: str) -> list[str]:
+    """Names a spec body declares as harness sections: `Harness <name>:`."""
+    return [m.group(1) for m in map(_DECLARES.match, (body or "").splitlines()) if m]
+
+
+def harness_named(body: str) -> str | None:
+    """The name a test's `Harness:` line gives (`none` included), first word
+    only; None without the line."""
+    for line in (body or "").splitlines():
+        s = line.strip()
+        if s.startswith(HARNESS) and s[len(HARNESS):].strip():
+            return s[len(HARNESS):].split()[0]
+    return None
 
 
 HARNESS = "Harness:"

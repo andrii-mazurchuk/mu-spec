@@ -178,7 +178,7 @@ def orphans(graph: Graph) -> list[Finding]:
         # implementation unit behind it for a scenario that never judged it.
         if entry.id.layer == TEST and len(entry.derives_from) != 1:
             problems.append(
-                f"a test derives from exactly one spec entry; {entry.id} "
+                f"a test derives from exactly one spec (or, as an acceptance test, behaviour) entry; {entry.id} "
                 f"names {len(entry.derives_from)}"
             )
 
@@ -253,9 +253,27 @@ def change_state(graph: Graph) -> dict[str, dict]:
     }
 
 
-def untested(graph: Graph) -> list[Finding]:
+def judged_layer(acceptance: bool = False) -> str:
+    """The layer a project's tests judge: spec, or under the acceptance switch
+    (B+C, PU e4755074) behaviour -- an S's own tests are then its `Tests:`
+    clause, built by forge, never T entries."""
+    return BEHAVIOUR if acceptance else SPEC
+
+
+def untested_ids(graph: Graph, acceptance: bool = False) -> list[Identifier]:
+    """Live entries of the judged layer with no live test deriving from them,
+    in spine order. The one statement of the rule; every report reads it."""
+    layer = judged_layer(acceptance)
+    return sorted(
+        (e.id for e in graph.entries()
+         if e.id.layer == layer and not any(c.layer == TEST for c in graph.children(e.id))),
+        key=sort_key)
+
+
+def untested(graph: Graph, acceptance: bool = False) -> list[Finding]:
     """A live spec entry must have at least one live test entry deriving from
-    it. A contract with no scenario is a contract nothing can falsify.
+    it. A contract with no scenario is a contract nothing can falsify. Under
+    the acceptance switch, the same of every live behaviour entry.
 
     Reported, never blocking -- for the same reason `unserved` does not
     block, and one sharper. Tests are written before the code and after the
@@ -263,12 +281,9 @@ def untested(graph: Graph) -> list[Finding]:
     events. A gate here would refuse the project during the ordinary course
     of writing it.
     """
-    return [
-        Finding(UNTESTED, entry.id, "no test entry derives from it")
-        for entry in graph.entries()
-        if entry.id.layer == SPEC
-        and not any(c.layer == TEST for c in graph.children(entry.id))
-    ]
+    detail = ("no acceptance test derives from it; write 1-3 on its public surface"
+              if acceptance else "no test entry derives from it")
+    return [Finding(UNTESTED, i, detail) for i in untested_ids(graph, acceptance)]
 
 
 def unserved(graph: Graph) -> list[Finding]:
@@ -290,8 +305,11 @@ def unserved(graph: Graph) -> list[Finding]:
         # map's report, not this one.
         if entry.id.layer != TEST
         and entry.id.depth != _BOTTOM_DEPTH
+        # An acceptance test judges a promise; it builds none of it, so a B
+        # with only acceptance tests under it is still unserved.
         and not any(
-            derives_legally(child, entry.id) for child in graph.children(entry.id)
+            derives_legally(child, entry.id) and child.layer != TEST
+            for child in graph.children(entry.id)
         )
     ]
 
@@ -627,16 +645,16 @@ def missing_sections(graph: Graph) -> list[Finding]:
     return findings
 
 
-def admission_gates(graph: Graph) -> list[Finding]:
+def admission_gates(graph: Graph, acceptance: bool = False) -> list[Finding]:
     """Every mechanical finding, in spine order -- the human sees only
     failures, so this list is the whole report and should read top-down the
-    way the graph does."""
+    way the graph does. `acceptance` is the project's test-rules switch."""
     findings = (
         orphans(graph)
         + bad_dependencies(graph)
         + dependency_cycles(graph)
         + unserved(graph)
-        + untested(graph)
+        + untested(graph, acceptance)
         + imports(graph)
         + missing_sections(graph)
         + two_successors(graph)
