@@ -6,8 +6,11 @@ with defaults for running it by hand.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 
 from mu_spec.server import serve
@@ -36,6 +39,35 @@ def default_root() -> Path:
     identifier-stable -- writing it to the wrong directory is not a
     recoverable mistake, so the resolution order is pinned by tests."""
     return state_dir() / PROJECTS_SUBDIR
+
+
+M_ARENA_MAX = -8  # glibc's mallopt parameter
+ARENAS = 2
+TRIM_SECONDS = 60.0
+
+
+def _every(fn, seconds: float = TRIM_SECONDS) -> None:
+    def loop():
+        while True:
+            time.sleep(seconds)
+            fn()
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def limit_malloc(load=lambda: ctypes.CDLL("libc.so.6"), every=_every):
+    """PU 9e8bf822: one thread per request let glibc open up to 8 arenas per
+    core, each keeping what Python freed; the node process grew ~100 MB/h to
+    1.6 GB with ~300 MB live. Two arenas plus a periodic trim held a replay
+    flat (188->281 MB uncapped vs 141->149 MB, 11 min). Must run before the
+    server starts its threads. No glibc (Windows, musl) is a no-op."""
+    try:
+        libc = load()
+        libc.mallopt(M_ARENA_MAX, ARENAS)
+        trim = lambda: libc.malloc_trim(0)  # noqa: E731
+    except (OSError, AttributeError):
+        return None
+    every(trim)
+    return trim
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -69,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"mu-spec serving on http://{args.host}:{args.port} (root: {root})")
     store = ProjectStore(root)
     root.mkdir(parents=True, exist_ok=True)
+    limit_malloc()
     try:
         serve(args.host, args.port, store, Path(args.prompts_dir))
     except OSError as exc:
