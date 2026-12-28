@@ -43,6 +43,7 @@ from mu_spec.gates import (
     strict_imports,
     test_facts,
 )
+from mu_spec.body import in_string_literal as _in_string_literal
 from mu_spec.graph import Graph
 from mu_spec.identifiers import INTENT, SPEC, TEST, Identifier, InvalidIdentifier, parse, sort_key
 from mu_spec.storage import Manifest
@@ -375,17 +376,6 @@ def _asserted(text: str, path: str) -> bool:
     )
 
 
-def _in_string_literal(text: str, at: int) -> bool:
-    """`at` sits inside a '...' or "..." literal on its own line: fixture
-    data a test carries, not a file it writes (spec 12-28: T-647's
-    texts['S-8-T'] = ['Reads tests/t.py ...'] blocked every self-cut).
-    Unescaped quotes of each kind before it on the line, odd = inside; an
-    apostrophe inside a word (`S-01's`) is not a quote."""
-    line = text[text.rfind("\n", 0, at) + 1:at]
-    for q in "'\"":
-        if len(re.findall(rf"(?<!\\)(?<!\w){q}|(?<!\\){q}(?!\w)", line)) % 2:
-            return True
-    return False
 
 
 def _is_id(text: str) -> bool:

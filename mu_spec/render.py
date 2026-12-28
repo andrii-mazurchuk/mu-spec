@@ -420,11 +420,17 @@ def _render(payload, repo, cut_seq, extra_labels, batch, existing=frozenset(), r
         entry is rewritten `S-317 (was S-128)`. A dead end is left as written
         for the press to refuse."""
         own = str(entry.get("id"))
-        for found in bodies.parse(f"{own} {text}", "").id_mentions:
-            cites[(found, own)] = None
+        cites[(own, own)] = None
+        for found in bodies.parse(text, "").id_mentions:
+            # An id that appears only inside fixture literals is data, not a
+            # citation: it is neither rewritten nor refused as a dead end.
+            # An id not found as spelled (an old separator) stays a citation.
+            seen = list(re.finditer(rf"(?<![\w-]){re.escape(found)}(?![\w-])", text))
+            if not seen or any(not bodies.in_string_literal(text, m.start()) for m in seen):
+                cites[(found, own)] = None
 
         def swap(match: "re.Match") -> str:
-            if bodies.quoted(match):
+            if bodies.quoted(match) or bodies.in_string_literal(match.string, match.start()):
                 return match.group(0)
             try:
                 old = str(parse_id(match.group(0)))

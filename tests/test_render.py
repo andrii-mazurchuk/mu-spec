@@ -562,6 +562,18 @@ def test_a_quoted_id_is_test_data_and_is_never_rewritten():
         in ticket.body
 
 
+def test_an_id_inside_a_longer_string_literal_is_fixture_data():
+    """spec 12-28, cut 60: T-1045's fixture 'Exercises: S-04, ...' shipped
+    as 'Exercises: S-396 (was S-04), ...' -- the test asserts that text. An
+    id anywhere inside a quoted literal is data: not rewritten, and not a
+    citation, so a retired one with no successor refuses nothing."""
+    body = "texts['S-8-T'] = ['Exercises: S-09, S-50 and more']; cites S-09."
+    payload = {**IMPL, "entries": [{**IMPL["entries"][0], "body": body}]}
+    ticket = render(payload, retired=RETIRED)
+    assert "['Exercises: S-09, S-50 and more']; cites S-19 (was S-09)." in ticket.body
+    assert not any(c == "S-50" for c, _ in ticket.cites), "a literal-only id is no citation"
+
+
 def test_an_unpadded_id_is_a_literal_and_is_never_rewritten():
     """T-357's step 'S-1 does not exist' rendered as 'S-10 (was S-01) does not
     exist' on S-26-T6's issue (forge, 12-23): the test's deliberately bad id,
