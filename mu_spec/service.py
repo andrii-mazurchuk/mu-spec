@@ -4766,6 +4766,52 @@ def unit_metrics(
     }
 
 
+# gateway 12-28: under a spec batch /stats took 5.37 s through the proxy (5 s
+# cap), so the deploy guard read "stats unreadable, assumed busy" and a deploy
+# stalled. The heavy part (every project's rows, the store walk) is served
+# from here; in_flight and git_sha stay live in the route.
+# ponytail: one slot per store root, refreshed by one background thread.
+STATS_TTL_S = 30.0
+_stats_cache: dict[str, dict] = {}
+_stats_lock = threading.Lock()
+
+
+def cached_unit_metrics(store: ProjectStore, inbox: Inbox, issues: IssueLog,
+                        now_fn: Callable[[], float] = time.time,
+                        warm: Callable | None = None) -> dict[str, Any]:
+    """`unit_metrics`, at most STATS_TTL_S old. A stale answer is served at
+    once while one refresh runs in the background (`warm`); only the first
+    call, or one with no background runner, computes inline. `stats_age_s`
+    says how old the numbers are."""
+    key = str(store.root())
+    now = now_fn()
+
+    def compute() -> dict:
+        value = unit_metrics(store, inbox, issues, now_fn, warm)
+        with _stats_lock:
+            _stats_cache[key] = {"at": now_fn(), "value": value, "busy": False}
+        return value
+
+    with _stats_lock:
+        slot = _stats_cache.get(key)
+        fresh = slot is not None and now - slot["at"] < STATS_TTL_S
+        refresh = slot is not None and not fresh and not slot["busy"] and warm is not None
+        if refresh:
+            slot["busy"] = True
+    if slot is None or (not fresh and warm is None):
+        return {**compute(), "stats_age_s": 0.0}
+    if refresh:
+        def run() -> None:
+            try:
+                compute()
+            finally:
+                with _stats_lock:
+                    if key in _stats_cache:
+                        _stats_cache[key]["busy"] = False
+        warm(run)
+    return {**slot["value"], "stats_age_s": round(now - slot["at"], 1)}
+
+
 def project_rows(store: ProjectStore, all_issues, now: float,
                  warm: Callable | None = None) -> dict[str, dict]:
     """Per project: state, open issues, open work units, size (MS-70/74)."""

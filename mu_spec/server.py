@@ -2230,7 +2230,7 @@ def _handle(
                         "unit": UNIT_NAME,
                         "computed_at": now_fn(),
                         "metrics": {
-                            **service.unit_metrics(store, inbox, issues, now_fn, warm),
+                            **service.cached_unit_metrics(store, inbox, issues, now_fn, warm),
                             # Which store answers and which build: several
                             # instances once ran at once, and sessions
                             # verified against the wrong one.
