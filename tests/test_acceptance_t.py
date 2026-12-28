@@ -199,6 +199,20 @@ def test_the_tool_and_the_rules_text_say_so():
     assert "acceptance" in text.lower() and "public surface" in text
 
 
+def test_an_edits_patch_of_an_old_spec_entry_must_number_its_tests_too(store, prompts):
+    """12-28: the exemption for patches let 19 rewritten S keep inline
+    Tests, so forge's build had no items to write tests from."""
+    mid = seed(store, prompts)                          # S-01: `X = 1`, no Tests clause
+    rules(store, prompts, acceptance=True)
+    patch = {"in_response_to": mid, "slice": "listings",
+             "entries": [{"supersedes": "S-01", "edits": [{"old": "body for", "new": "the body of"}]}]}
+    status, out = call(store, prompts, "POST", "/projects/m/amendments", patch)
+    assert status == 400 and "Tests:" in out["error"], out
+    patch["entries"][0]["edits"].append({"old": "X = 1\n```", "new": "X = 1\n```\n\n" + TESTS.strip()})
+    status, out = call(store, prompts, "POST", "/projects/m/amendments", patch)
+    assert status == 200, out
+
+
 def test_a_retired_behaviour_names_its_live_successor(store, prompts):
     """forge 12-27: B-01 of a real corpus was superseded, and the refusal
     said only 'not a live behaviour entry'."""
