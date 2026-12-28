@@ -5,6 +5,7 @@ import { Block, Prose, FlowDiagram, RuleTable, Illustration } from "@/components
 import { StateBlock } from "@/components/ui/state-block"
 import { Visual, type Part } from "@/components/ui/visual"
 import { Glossary, LeadQuestion, NoVisualNote, PartPanel, QuestionSection, SliceFacts, TopicIntro, TopicLinks, coverageLine, termsIn } from "@/components/ui/topic"
+import { FreePage } from "@/components/ui/free-page"
 import { useView } from "@/lib/view-store"
 import { backlinksOf, type TopicBody, type View } from "@/lib/view"
 import { HREF, NOTHING, OVERVIEW, TOPICS_AT, loadNote } from "./main"
@@ -40,6 +41,7 @@ export function TopicView({ id }: { id?: string }) {
     <PageFrame title={title} crumbs={crumbs} meta={<>{kindLine}{t && <> · <a href={HREF.version(`topic:${t.id}`)}>versions</a></>}</>} generation={generation} note={loadNote(l, "This page")}>
       {loading ? <div data-block="lead"><Block title="Topic" citeHref={HREF.cite}><StateBlock state="loading" message="" /></Block></div>
         : !t ? <><LeadQuestion citeHref={HREF.cite} /><Links v={v} id={meta!.id} /></>
+        : t.html ? <>{t.stale && <StateBlock state="stale" message={t.stale} />}<FreePage html={t.html} title={title} /></>
         : t.v4 ? <Ladder v={v} id={t.id} body={t.v4} stale={t.stale} />
         : <>
           <p className="m-0 border-l-2 border-border py-1 pl-3 text-sm">This page is in the earlier shape; the next generation rewrites it as a topic page.</p>
