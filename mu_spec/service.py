@@ -1175,9 +1175,11 @@ def _acceptance_refusals(layer: str, item: dict, items: list, acceptance: bool,
                          patched: Entry | None) -> list[str]:
     """B+C write rules (Andrey 12-27, PU e4755074), new amendments only:
     a test on a behaviour needs the switch; under it no new test derives from
-    a spec entry, and a new or rewritten spec entry carries numbered Tests.
-    An edits-only patch of a spec entry that never had the clause keeps its
-    shape (grandfathered, as MS-96 keeps an old size)."""
+    a spec entry, and a new or rewritten spec entry carries numbered Tests --
+    an edits-only patch included (12-28: the patch exemption let 19 rewritten
+    S in the mu-spec corpus keep inline Tests, so the build had no items to
+    test while their old tests were retired). A patch adds the numbering as
+    one more edit; it is prose, so the interface is preserved."""
     out = []
     parents = _parent_layers(item, items)
     if layer == TEST and BEHAVIOUR in parents and not acceptance:
@@ -1187,10 +1189,10 @@ def _acceptance_refusals(layer: str, item: dict, items: list, acceptance: bool,
         out.append(f"this project's test rules turn `acceptance` on: an S's tests are its "
                    f"numbered `{bodies.TESTS}` clause, built at build time; a test entry derives "
                    "from the behaviour whose promise it checks on the public surface")
-    if (layer == SPEC and acceptance and not bodies.has_tests_clause(str(item.get("body") or ""))
-            and not (patched is not None and not bodies.has_tests_clause(patched.body or ""))):
+    if layer == SPEC and acceptance and not bodies.has_tests_clause(str(item.get("body") or "")):
         out.append(f"this project's test rules turn `acceptance` on: a spec entry carries "
-                   f"`{bodies.TESTS}` with numbered items (`1.`, `2.`), one per obligation")
+                   f"`{bodies.TESTS}` on its own line with numbered items (`1.`, `2.`), one per "
+                   "obligation -- a patch too: add the numbering as one more edit")
     return out
 
 
