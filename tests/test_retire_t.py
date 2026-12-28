@@ -78,6 +78,25 @@ def test_reaffirm_will_not_carry_a_test_onto_a_spec_entry_under_acceptance(store
     assert status == 400 and "retire it" in out["error"], out
 
 
+def test_a_retired_test_drops_out_of_its_modules(store, prompts):
+    """spec 12-28: the retirement re-pointed modules to the tombstones, so
+    dead files looked owned. A retired test leaves its module; a module left
+    implementing nothing is no longer declared."""
+    mid = seed(store, prompts)
+    for _ in range(2):
+        amend(store, prompts, mid, [{"layer": "T", "title": "t", "purpose": "p", "body": "x",
+                                     "derives_from": ["S-01"]}])
+    for path, ids in (("search/index.py", ["S-01"]), ("tests/test_a.py", ["T-01"]),
+                      ("tests/test_b.py", ["T-01", "T-02"])):
+        assert call(store, prompts, "POST", "/projects/m/modules", {"path": path, "implements": ids})[0] == 200
+    rules(store, prompts, acceptance=True)
+    status, out = amend(store, prompts, mid, [{"layer": "T", "retire": True, "supersedes": "T-01"}])
+    assert status == 200, out
+    modules = store.load_manifest("m").modules
+    assert "tests/test_a.py" not in modules
+    assert {str(i) for i in modules["tests/test_b.py"]} == {"T-02"}
+
+
 def test_the_tombstone_survives_a_reload(store, prompts):
     mid = stranded_project(store, prompts)
     amend(store, prompts, mid, [{"layer": "T", "retire": True, "supersedes": "T-01"}])
