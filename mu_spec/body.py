@@ -35,6 +35,20 @@ _ID = re.compile(
 ID_RE = _ID
 
 
+def in_string_literal(text: str, at: int) -> bool:
+    """`at` sits inside a '...' or "..." literal on its own line: fixture
+    data a test carries, not a file it writes or an id it cites (spec 12-28:
+    T-647's texts[...] = ['Reads tests/t.py ...'] blocked every self-cut, and
+    Ship respelled its 'Exercises: S-04' fixture to 'S-396 (was S-04)').
+    Unescaped quotes of each kind before it on the line, odd = inside; an
+    apostrophe inside a word (`S-01's`) is not a quote."""
+    line = text[text.rfind("\n", 0, at) + 1:at]
+    for q in "'\"":
+        if len(re.findall(rf"(?<!\\)(?<!\w){q}|(?<!\\){q}(?!\w)", line)) % 2:
+            return True
+    return False
+
+
 def quoted(match: "re.Match") -> bool:
     """The id sits between matching quotes -- `'S-1'`, `"I-1"` -- so it is a
     value in test data, not a citation (11-28, issue #280). `A-02's` is not."""
