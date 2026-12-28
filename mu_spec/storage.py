@@ -315,6 +315,7 @@ def parse_entries(text: str) -> list[Entry]:
                 preserves_interface=bool(raw.get("preserves_interface", False)),
                 claimed_preserving=bool(raw.get("claimed_preserving", False)),
                 rules=rules,
+                retired=raw.get("retired") is True,
             )
         )
     return entries
@@ -351,6 +352,8 @@ def render_entries(entries: list[Entry]) -> str:
             record["claimed_preserving"] = True
         if entry.rules > 1:
             record["rules"] = entry.rules
+        if entry.retired:
+            record["retired"] = True
         out.append(json.dumps(record, ensure_ascii=False))
     return "\n".join(out) + "\n" if out else ""
 

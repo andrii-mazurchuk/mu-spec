@@ -219,6 +219,8 @@ def _entry_view(entry: Entry, full: bool) -> dict[str, Any]:
         view["purpose"] = entry.purpose
     if entry.preserves_interface:
         view["preserves_interface"] = True
+    if entry.retired:
+        view["retired"] = True
     if full:
         view["body"] = entry.body
     return view
@@ -721,6 +723,8 @@ def _idempotent(store: ProjectStore, project: str, kind: str, body: dict,
 ENTRY_FIELDS = frozenset({
     "layer", "title", "body", "purpose", "derives_from", "depends_on",
     "supersedes", "preserves_interface", "edits",
+    # PU 7d744849 (12-28): retire one test entry with no successor.
+    "retire",
     # Still read, so that a caller using it hears why it is refused.
     "emits_into",
 })
@@ -1190,6 +1194,34 @@ def _acceptance_refusals(layer: str, item: dict, items: list, acceptance: bool,
     return out
 
 
+def _retirement(position: int, item: dict, existing, acceptance: bool) -> dict:
+    """A tombstone for one test entry (PU 7d744849, 12-28): it supersedes a
+    live test and is never live itself, so the test leaves the graph with no
+    successor -- the exit a stranded S-grain test needs once the acceptance
+    switch refuses a test on a spec entry. Tests only, since nothing derives
+    from one; acceptance projects only, the one case that needs it."""
+    where = f"entries[{position}]"
+    if item.get("retire") is not True:
+        raise ServiceError(f"{where}: 'retire' is true or absent")
+    if not acceptance:
+        raise ServiceError(f"{where}: retiring a test is for projects whose test rules turn "
+                           "`acceptance` on; elsewhere restate or reaffirm it")
+    if item.get("layer") != TEST:
+        raise ServiceError(f"{where}: only a test entry can be retired; anything else is "
+                           "superseded by a successor")
+    if item.get("derives_from") or item.get("depends_on") or "edits" in item:
+        raise ServiceError(f"{where}: a retirement names only what it `supersedes` and why "
+                           "(`body`); it has no edges and no edits")
+    target = str(item.get("supersedes") or "")
+    old = next((e for e in existing if str(e.id) == target), None)
+    if old is None or old.id.layer != TEST:
+        raise ServiceError(f"{where}: 'supersedes' must name the test entry to retire")
+    return {**item, "derives_from": [], "depends_on": [],
+            "title": item.get("title") or f"Retired: {old.display_title}"[:120],
+            "body": item.get("body") or "Retired: the project's acceptance tests and the "
+                                        "build-generated tests of its spec entries replace it."}
+
+
 def tests_of_dependents(graph: Graph, changed) -> list[str]:
     """Tests judging an entry that depends, at any distance, on one of
     `changed`. Not the changed entries' own tests (`restate_or_keep`): the
@@ -1345,6 +1377,9 @@ def _submit_amendment(
         layer = item.get("layer")
         if layer not in ALL_LAYERS:
             raise ServiceError(f"entry layer must be one of {ALL_LAYERS}")
+        if item.get("retire") is not None:
+            item = _retirement(position, item, existing, acceptance)
+            items[position] = item
         if not item.get("title") and item.get("supersedes"):
             # MS-32 (C-Q9): a replacement with no title keeps the old one.
             old = next((e for e in existing if str(e.id) == str(item["supersedes"])), None)
@@ -1380,8 +1415,14 @@ def _submit_amendment(
                 f"this project's test rules require a `{bodies.HARNESS}` line naming what the "
                 "scenario runs in -- a fixture, launcher, store builder or fake a spec entry "
                 f"declares, or `{bodies.HARNESS} none` when it only calls its parent's interface")
-        if reaffirm_rules is None:
+        if item.get("retire"):
+            refusals, soft = [], []  # a tombstone carries a reason, not a contract
+        elif reaffirm_rules is None:
             refusals += _acceptance_refusals(layer, item, items, acceptance, patched)
+        elif acceptance and layer == TEST and SPEC in _parent_layers(item, items):
+            refusals.append("this project's test rules turn `acceptance` on: a stranded test on a "
+                            "spec entry is not carried onto its successor -- retire it "
+                            "(submit_amendment, `retire: true`, `supersedes` the test)")
         if refusals:
             raise ServiceError(f"entries[{position}]: " + "; ".join(refusals))
         soft_caps.append(soft)
@@ -1422,6 +1463,7 @@ def _submit_amendment(
                 claimed_preserving=item.get("preserves_interface") is True,
                 rules=(reaffirm_rules[position] if reaffirm_rules is not None
                        else kept_rules[position] or RULES_EPOCH),
+                retired=bool(item.get("retire")),
             )
         )
         if item.get("preserves_interface") is True and not item.get("supersedes"):

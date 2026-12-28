@@ -78,6 +78,12 @@ class Entry:
     # it, so an existing corpus is grandfathered, never rewritten. A record
     # written before epochs existed loads as 1.
     rules: int = 1
+    # A tombstone (PU 7d744849, 12-28): it supersedes one test entry and is
+    # never live itself, so the test leaves the live graph with no successor.
+    # It carries its own new identifier -- nothing is reused or renumbered --
+    # and the reason in its body. Only a test may be retired: nothing derives
+    # from a test, so retiring one strands nothing.
+    retired: bool = False
 
     @property
     def display_title(self) -> str:
@@ -115,7 +121,7 @@ class Graph:
         self._live: dict[Identifier, Entry] = {
             ident: entry
             for ident, entry in self._entries.items()
-            if ident not in self._superseded
+            if ident not in self._superseded and not entry.retired
         }
 
         # An edge into an entry retired by an interface-preserving
