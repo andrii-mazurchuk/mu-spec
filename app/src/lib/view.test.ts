@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { termsIn } from "../components/ui/topic"
+import { freeSrcdoc } from "./free"
 import { adapt, backlinksOf, diffSlice, framed, plural, runLine, scope, type COverview, type CGeneration } from "./view"
 
 const T = new Date(2026, 10, 24, 7, 40).getTime() / 1000
@@ -105,4 +106,13 @@ test("glossary: a page lists the terms its text uses, whole words in any case, i
   const terms = [{ term: "leader", means: "", cites: [] }, { term: "admission window", means: "", cites: [] }, { term: "run", means: "", cites: [] }]
   expect(termsIn(terms, "The Admission Window decides; the leader leads.").map(t => t.term)).toEqual(["leader", "admission window"])
   expect(termsIn(terms, "a rerun is not a running start")).toEqual([])
+})
+
+test("v6: a slot holding {html} is a free page; its srcdoc puts the CSP first and only plain colours after the page", () => {
+  const v = adapt("p", overview, { "slice:swarm-algorithms": { n: 3, value: { html: "<h1>Swarm</h1>" }, stale: [] } }, [], null)
+  expect(v.topicPages["swarm-algorithms"].html).toBe("<h1>Swarm</h1>")
+  const doc = freeSrcdoc("<h1>x</h1>", { dark: true, tokens: { bg: "#0c1016", fg: "red}body{display:none", teal: "oklch(0.7 0.1 200)" } })
+  expect(doc.startsWith("<meta http-equiv=\"Content-Security-Policy\"")).toBe(true)
+  expect(doc).toContain("--bg:#0c1016"); expect(doc).toContain("--teal:oklch(0.7 0.1 200)"); expect(doc).not.toContain("display:none")
+  expect(doc.indexOf("<h1>x</h1>")).toBeLessThan(doc.indexOf(":root{"))
 })

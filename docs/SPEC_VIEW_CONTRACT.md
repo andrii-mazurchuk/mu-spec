@@ -236,6 +236,20 @@ The changes are additive. Every v4 page stays valid.
   - `overview.topics[]` for a slice topic gains `coverage: {behaviour: {cited, total}, architecture: {cited, total}, missing: [ids]}`. These are the slice's live B and A entries that its page cites (any cite, part entry or scenario entry, at the live head).
   - A slice page's `scope` gains `uncovered: [ids]`.
 
+## 3d. Topic page v6, "free pages" (Andrey 12-28)
+
+A `slice:<name>` or `topic:<id>` slot whose value is `{html, plan?}` is a v6 page. Every v3, v4 and v5 page stays valid beside it.
+
+- **`html`:** one self-contained HTML page, written by an agent from the adopted run-6 prompt (frontend `topic-pages/prototype/free-test/PROMPT.md`).
+  - Inline CSS and JS only, no network.
+  - Colours come only from the host's CSS variables.
+  - A non-empty string, ≤ 300,000 chars.
+- **`plan`** (optional): the agent's plan.md, ≤ 50,000 chars. It is stored beside the page so a reader can judge the reasoning; the UI does not show it yet.
+- **Nothing else is checked:** there is no kit and no block catalogue.
+- **What a v6 page cites** is every entry id its HTML names. Those ids drive `stale` and `coverage` exactly as cites do for v4. Coverage is reported, never refused.
+- **Overview:** `shape: 6`, and the slice's `page: "topic"`.
+- **UI** (frontend 4a30c423): the page runs in the tier-3 sandbox (`sandbox="allow-scripts"`, the frame CSP first). The reader's theme colours are appended after the page's own CSS, so the host wins. The frame is viewport-high and scrolls inside itself.
+
 ## 4. Reading authored slots
 - `GET /view/pages?as_of=N`: every slot as of generation N (default latest), each as `{n, value, stale: [{cite, now, area}]}`. A cite counts as stale if it was superseded after slot generation `n` wrote it, i.e. it is retired now. `now` = its live successor; `area` = that successor's slice, or `"project"`.
 - `GET /view/generations`: newest first, `[{n, at, covered, in_response_to, changes, read_at}]`.

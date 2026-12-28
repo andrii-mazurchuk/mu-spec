@@ -173,11 +173,15 @@ def test_stored_text_never_becomes_markup():
     # illustration runs as srcdoc inside a sandboxed frame that never gets the
     # page's origin. Only the illustration block, and the v4 visual's frame
     # (visual.tsx, its srcdoc through view.ts framed()), may carry it.
-    allowed = {"spec-blocks.tsx", "view.ts", "topic.tsx", "visual.tsx"}
+    # v6 (12-28): a free page is the same tier-3 frame -- free-page.tsx, its
+    # srcdoc built by free.ts with the frame CSP first.
+    allowed = {"spec-blocks.tsx", "view.ts", "topic.tsx", "visual.tsx", "free-page.tsx", "free.ts"}
     for p in SRC.rglob("*.ts*"):
         if "srcdoc" in p.read_text(encoding="utf-8").lower() and not p.name.endswith(".test.ts"):
             assert p.name in allowed, f"{p.name} uses srcdoc"
-    for f in ("spec-blocks.tsx", "visual.tsx"):
+    free = (SRC / "lib/free.ts").read_text(encoding="utf-8")
+    assert "Content-Security-Policy" in free and "default-src 'none'" in free, "free page skips the frame CSP"
+    for f in ("spec-blocks.tsx", "visual.tsx", "free-page.tsx"):
         frames = re.findall(r"<iframe[^>]*>", (SRC / "components/ui" / f).read_text(encoding="utf-8"))
         assert frames and all('sandbox="allow-scripts"' in fr for fr in frames), (f, frames)
     assert "framed(" in (SRC / "components/ui/visual.tsx").read_text(encoding="utf-8"), "visual.tsx srcdoc skips the frame CSP"

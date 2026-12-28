@@ -38,7 +38,9 @@ export type Block =
   | { type: "text"; title: string; body: string[]; cites: string[] }
   | { type: "diagram"; title: string; nodes: Node[]; edges: Edge[]; cites: string[] }
   | { type: "rules"; title: string; rows: Rule[] }
-export type TopicPage = { id: string; title: string; blocks: Block[]; illustration?: { srcdoc: string; controls: string }; stale?: string; v4?: TopicBody }
+export type TopicPage = { id: string; title: string; blocks: Block[]; illustration?: { srcdoc: string; controls: string }; stale?: string; v4?: TopicBody
+  /** v6 (Andrey 12-28): a free page, one self-contained HTML file written with the adopted run-6 prompt */
+  html?: string }
 export type SliceDetail = { responsibility: string[]; respCites: string[]; dataFlow?: Diagram; infoFlow?: Diagram; gates?: Rule[]; rules: Rule[]; stale?: string }
 
 /** Everything the eight pages draw, for one project, as of one load. */
@@ -135,8 +137,9 @@ export const sliceDetail = (s: CSlot<CSlice>): SliceDetail => ({
   dataFlow: diagram(s.value.data_flow), infoFlow: diagram(s.value.info_flow), gates: s.value.gates, rules: s.value.rules, stale: staleReason(s.stale),
 })
 const isV4 = (v: unknown): v is CTopicV4 => !!v && typeof v === "object" && Array.isArray((v as CTopicV4).sections)
-export const topicPage = (id: string, title: string, s: CSlot<CTopic | CTopicV4>): TopicPage => {
+export const topicPage = (id: string, title: string, s: CSlot<CTopic | CTopicV4 | { html: string }>): TopicPage => {
   const v = s.value
+  if (v && typeof v === "object" && typeof (v as { html?: unknown }).html === "string") return { id, title, stale: staleReason(s.stale), blocks: [], html: (v as { html: string }).html }
   if (isV4(v)) return {
     id, title, stale: staleReason(s.stale), blocks: [],
     v4: {
@@ -146,7 +149,8 @@ export const topicPage = (id: string, title: string, s: CSlot<CTopic | CTopicV4>
         stale: staleReason(s.section_stale?.[i] ?? s.stale.filter(t => x.cites.includes(t.cite))) })),
     },
   }
-  return { id, title, stale: staleReason(s.stale), illustration: v.illustration, blocks: v.blocks.map(b => b.type === "diagram" ? { type: "diagram", title: b.title, ...diagram(b)! } : b) }
+  const b3 = v as CTopic
+  return { id, title, stale: staleReason(s.stale), illustration: b3.illustration, blocks: b3.blocks.map(b => b.type === "diagram" ? { type: "diagram", title: b.title, ...diagram(b)! } : b) }
 }
 /** A slice slot in the old slice shape (v3) or in the topic shape (v3.1 blocks, v4). */
 const isSliceShape = (v: unknown) => !!v && typeof v === "object" && "responsibility" in (v as object)

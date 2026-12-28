@@ -27,7 +27,7 @@ const readTheme = (): Theme => {
   return { dark: document.documentElement.classList.contains("dark"), tokens }
 }
 /** The page's current theme; frames are redrawn when it changes (class, data-theme, inline style or a new stylesheet). */
-function useTheme() {
+export function useTheme() {
   const [theme, setTheme] = useState(readTheme)
   useEffect(() => {
     const on = () => setTheme(t => { const n = readTheme(); return JSON.stringify(n) === JSON.stringify(t) ? t : n })

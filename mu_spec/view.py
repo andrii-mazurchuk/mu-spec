@@ -18,7 +18,8 @@ from mu_spec import kit_spec
 from mu_spec.body import ID_RE, quoted
 from mu_spec.graph import Graph
 from mu_spec.identifiers import (
-    ALL_LAYERS, ARCHITECTURE, BEHAVIOUR, INTENT, SPEC, TEST, InvalidIdentifier, parse, sort_key,
+    ALL_LAYERS, ARCHITECTURE, BEHAVIOUR, INTENT, LEGACY_SEPARATOR, SEPARATOR, SPEC, TEST,
+    InvalidIdentifier, parse, sort_key,
 )
 from mu_spec.inbox import PENDING
 from mu_spec.issues import ESCALATED
@@ -80,6 +81,9 @@ def _cites(value: Any) -> list[str]:
     """Every cite anywhere in a slot value: `cites` lists, and in a v4
     visual the parts' `entries` lists and each scenario's `entry`."""
     out: list[str] = []
+    if isinstance(value, dict) and isinstance(value.get("html"), str):
+        # v6 (12-28): a free page cites what its HTML names.
+        return [m.group(0).replace(LEGACY_SEPARATOR, SEPARATOR) for m in ID_RE.finditer(value["html"])]
     if isinstance(value, dict):
         for key, inner in value.items():
             if key in ("cites", "entries") and isinstance(inner, list):
@@ -259,6 +263,8 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
         its lead question (null on a v3 page)."""
         if not page:
             return {"shape": None, "question": None}
+        if "html" in page:
+            return {"shape": 6, "question": None}
         if "sections" in page:
             return {"shape": 4, "question": (page.get("lead") or {}).get("question")}
         return {"shape": 3, "question": None}
@@ -277,9 +283,9 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
             # `page`: "topic" (the slice's topic page, 12-23), "legacy" (the
             # v3 slice shape, still served) or null (not generated).
             "page": None if page is None else (
-                "topic" if "blocks" in page or "sections" in page else "legacy"),
+                "topic" if "blocks" in page or "sections" in page or "html" in page else "legacy"),
             "shape": v4(page)["shape"],
-            "explained": None if page is None or "blocks" in page or "sections" in page else {
+            "explained": None if page is None or "blocks" in page or "sections" in page or "html" in page else {
                 "data_flow": bool(page.get("data_flow")), "info_flow": bool(page.get("info_flow")),
                 "gates": bool(page.get("gates"))},
             "stale": _stale(graph, manifest, [line, page]),
@@ -821,10 +827,33 @@ def _check_page(chk: _Check, w: str, value: Any, topic_ids, targets, self_id: st
     """v4 (a lead and sections) by its keys; everything else is v3, which
     stays accepted so the live sessions keep working until their prompts
     move to v4 (the back-compat rule)."""
-    if isinstance(value, dict) and "sections" in value:
+    if isinstance(value, dict) and "html" in value:
+        _check_page_v6(chk, w, value)
+    elif isinstance(value, dict) and "sections" in value:
         _check_topic_page_v4(chk, w, value, set(topic_ids), set(targets), self_id)
     else:
         _check_topic_page(chk, w, value)
+
+
+# v6 "free pages" (Andrey 12-28, via frontend 4a30c423): one self-contained
+# HTML page an agent writes from the run-6 prompt, plus its plan. Checked for
+# shape and size only; what it cites is read off the HTML and reported as
+# coverage, never refused.
+V6_CAPS = {"html": 300_000, "plan": 50_000}
+
+
+def _check_page_v6(chk: "_Check", w: str, value: dict):
+    unknown = sorted(set(value) - {"html", "plan"})
+    if unknown:
+        chk.fail(w, f"a v6 page is {{html, plan?}}; unknown field(s) {unknown}")
+    html = value.get("html")
+    if not isinstance(html, str) or not html.strip():
+        chk.fail(f"{w}.html", "must be a non-empty string: one self-contained HTML page")
+    elif len(html) > V6_CAPS["html"]:
+        chk.fail(f"{w}.html", f"{len(html)} chars, over the cap of {V6_CAPS['html']}")
+    plan = value.get("plan")
+    if plan is not None and (not isinstance(plan, str) or len(plan) > V6_CAPS["plan"]):
+        chk.fail(f"{w}.plan", f"optional; a string of at most {V6_CAPS['plan']} chars")
 
 
 # Andrey 12-26, provisional: "test your caps first".
