@@ -913,16 +913,23 @@ class ProjectStore:
                 # be the second copy that goes stale.
                 sl.members.update(e.id for e in entries if e.id.layer != TEST)
             moved = {e.supersedes: e.id for e in entries if e.supersedes is not None}
+            # A retired test has no successor to carry its file: it drops out
+            # of the module, and a module left implementing nothing is no
+            # longer declared (12-28), so Ship sees the file as unowned.
+            dropped = {e.supersedes for e in entries if e.supersedes is not None and e.retired}
             repointed = []
             for module, ids in sorted(manifest.modules.items()):
                 if ids & moved.keys():
-                    now = {moved.get(i, i) for i in ids}
+                    now = {moved.get(i, i) for i in ids if i not in dropped}
                     repointed.append({
                         "module": module,
                         "was": [str(i) for i in sorted(ids, key=sort_key)],
                         "now": [str(i) for i in sorted(now, key=sort_key)],
                     })
-                    manifest.modules[module] = now
+                    if now:
+                        manifest.modules[module] = now
+                    else:
+                        del manifest.modules[module]
 
             project_dir = self._project_dir(project)
             pending = project_dir / PENDING_FILE
