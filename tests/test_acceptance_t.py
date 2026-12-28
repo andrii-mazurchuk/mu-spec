@@ -213,6 +213,28 @@ def test_an_edits_patch_of_an_old_spec_entry_must_number_its_tests_too(store, pr
     assert status == 200, out
 
 
+def test_an_old_spec_grain_test_takes_a_prose_patch_under_acceptance(store, prompts):
+    """spec 12-28, cut 59: T-847 cited a retired test in prose, and no patch
+    of it was accepted -- it derives from an S and has no Harness: line, both
+    rules for NEW tests. A patch inherits its edges and stays grandfathered."""
+    mid = seed(store, prompts)
+    assert add(store, prompts, mid, "T", "S-01", "judged by T-99 for the line")[0] == 200  # T-01
+    rules(store, prompts, acceptance=True, harness=True)
+    status, out = call(store, prompts, "POST", "/projects/m/amendments", {
+        "in_response_to": mid,
+        "entries": [{"supersedes": "T-01", "edits": [{"old": "T-99", "new": "S-01's numbered Tests"}]}]})
+    assert status == 200, out
+    assert add(store, prompts, mid, "T", "S-01", "Harness: none\nnew one")[0] == 400  # still no new T on S
+
+
+def test_a_path_inside_a_string_literal_is_fixture_data():
+    from mu_spec.slice_gates import _asserted
+    fixture = "texts['S-8-T'] = ['', '', 'Reads tests/t.py and zz/none.py.']"
+    assert not _asserted(fixture, "tests/t.py")
+    assert _asserted("Arrange: S-01's harness writes tests/t.py first.", "tests/t.py")
+    assert _asserted("Writes `tests/t.py`.", "tests/t.py")
+
+
 def test_a_retired_behaviour_names_its_live_successor(store, prompts):
     """forge 12-27: B-01 of a real corpus was superseded, and the refusal
     said only 'not a live behaviour entry'."""

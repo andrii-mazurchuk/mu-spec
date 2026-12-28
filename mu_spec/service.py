@@ -1185,7 +1185,10 @@ def _acceptance_refusals(layer: str, item: dict, items: list, acceptance: bool,
     if layer == TEST and BEHAVIOUR in parents and not acceptance:
         out.append("a test derives from a behaviour entry only when this project's test rules "
                    "turn `acceptance` on (get_test_rules); derive it from the spec entry it judges")
-    if layer == TEST and SPEC in parents and acceptance:
+    # An edits patch of an old S-grain test is not a new test on an S: its
+    # edges are inherited, and it stays grandfathered until its S changes
+    # (lazy sweep; spec 12-28, T-847's prose citation of a retired test).
+    if layer == TEST and SPEC in parents and acceptance and patched is None:
         out.append(f"this project's test rules turn `acceptance` on: an S's tests are its "
                    f"numbered `{bodies.TESTS}` clause, built at build time; a test entry derives "
                    "from the behaviour whose promise it checks on the public surface")
@@ -1412,7 +1415,9 @@ def _submit_amendment(
                 if now > hard and now > was
             ]
         if (layer == TEST and reaffirm_rules is None and harness_required
-                and not bodies.names_harness(str(item.get("body") or ""))):
+                and not bodies.names_harness(str(item.get("body") or ""))
+                # An edits patch of a test written before the rule keeps its shape.
+                and not (patched is not None and not bodies.names_harness(patched.body or ""))):
             refusals.append(
                 f"this project's test rules require a `{bodies.HARNESS}` line naming what the "
                 "scenario runs in -- a fixture, launcher, store builder or fake a spec entry "

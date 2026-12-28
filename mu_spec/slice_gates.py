@@ -370,8 +370,22 @@ def _asserted(text: str, path: str) -> bool:
     say it must not exist claims nothing about who writes it."""
     return any(
         not _NEGATED.search(text[max(0, m.start() - 16):m.start()])
+        and not _in_string_literal(text, m.start())
         for m in re.finditer(re.escape(path), text)
     )
+
+
+def _in_string_literal(text: str, at: int) -> bool:
+    """`at` sits inside a '...' or "..." literal on its own line: fixture
+    data a test carries, not a file it writes (spec 12-28: T-647's
+    texts['S-8-T'] = ['Reads tests/t.py ...'] blocked every self-cut).
+    Unescaped quotes of each kind before it on the line, odd = inside; an
+    apostrophe inside a word (`S-01's`) is not a quote."""
+    line = text[text.rfind("\n", 0, at) + 1:at]
+    for q in "'\"":
+        if len(re.findall(rf"(?<!\\)(?<!\w){q}|(?<!\\){q}(?!\w)", line)) % 2:
+            return True
+    return False
 
 
 def _is_id(text: str) -> bool:
