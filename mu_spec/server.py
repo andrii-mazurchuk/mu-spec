@@ -1312,9 +1312,10 @@ def _tools() -> list[dict[str, Any]]:
             "without it is refused. Stored entries are never checked. Who set "
             "it (`actor`), when (`at`) and why (`note`). `test_rules.acceptance` "
             "true (B+C) means: a new T derives from one B and checks its promise "
-            "on the public surface, no new T derives from an S, a new or "
-            "rewritten S carries a numbered `Tests:` clause, and `untested` "
-            "asks of B. Setting it is a person's decision and is not offered here.",
+            "on the public surface, no new T derives from an S, an old T on "
+            "an S is never patched (fold it into its S's `Tests:` and retire "
+            "it), a new or rewritten S carries a numbered `Tests:` clause, "
+            "and `untested` asks of B. Setting it is a person's decision and is not offered here.",
             "GET",
             "/projects/{project}/test-rules",
             {"project": s},
