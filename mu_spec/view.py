@@ -98,8 +98,32 @@ def _cites(value: Any) -> list[str]:
     return out
 
 
-def _stale(graph: Graph, manifest: Manifest, value: Any) -> list[dict]:
+def _html_cites(value: Any) -> set[str]:
+    """The ids a value names only through v6 HTML (a page, or a list holding one)."""
+    if isinstance(value, dict) and isinstance(value.get("html"), str):
+        return set(_cites(value))
+    if isinstance(value, list):
+        return set().union(*(_html_cites(v) for v in value)) if value else set()
+    return set()
+
+
+def _high_water(graph: Graph) -> dict[str, int]:
+    """Per layer, the highest id number the graph holds, live or retired. Ids
+    are numbered in creation order, so this marks what existed at a moment."""
+    out: dict[str, int] = {}
+    for ident in [e.id for e in graph.entries()] + list(graph.superseded()):
+        out[ident.layer] = max(out.get(ident.layer, 0), ident.number)
+    return out
+
+
+def _stale(graph: Graph, manifest: Manifest, value: Any, high: dict | None = None) -> list[dict]:
+    """Each cite retired since, with its live successor. A v6 page names ids
+    in free prose, so an id its HTML names that was already retired when the
+    page was written (its successor within `high`, the generation's mark) is
+    an example, not a cite that went stale (12-29). A generation stored
+    without the mark reads as before."""
     out, seen = [], set()
+    html = _html_cites(value) if high else set()
     for cite in _cites(value):
         if cite in seen:
             continue
@@ -108,7 +132,10 @@ def _stale(graph: Graph, manifest: Manifest, value: Any) -> list[dict]:
             ident = parse(cite)
         except InvalidIdentifier:
             continue
-        if graph.superseded_by(ident) is not None:
+        succ = graph.superseded_by(ident)
+        if succ is not None and cite in html and succ.number <= high.get(succ.layer, 0):
+            continue
+        if succ is not None:
             now = _live_head(graph, ident)
             out.append({"cite": cite, "now": str(now), "area": _area(graph, manifest, now)})
     return out
@@ -121,7 +148,7 @@ def _latest_slots(store: ProjectStore, project: str, as_of: int | None = None) -
         if as_of is not None and gen["n"] > as_of:
             break
         for name, value in gen["slots"].items():
-            out[name] = {"n": gen["n"], "value": value}
+            out[name] = {"n": gen["n"], "value": value, "high": gen.get("high")}
     return out
 
 
@@ -255,7 +282,7 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
     back = _backlinks(slots)
     stale_pages = 0
     for slot in slots.values():
-        if _stale(graph, manifest, slot["value"]) or _removed_links(slot["value"], targets):
+        if _stale(graph, manifest, slot["value"], slot.get("high")) or _removed_links(slot["value"], targets):
             stale_pages += 1
 
     def v4(page: Any) -> dict:
@@ -288,7 +315,8 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
             "explained": None if page is None or "blocks" in page or "sections" in page or "html" in page else {
                 "data_flow": bool(page.get("data_flow")), "info_flow": bool(page.get("info_flow")),
                 "gates": bool(page.get("gates"))},
-            "stale": _stale(graph, manifest, [line, page]),
+            "stale": _stale(graph, manifest, [line, page],
+                            slots.get(f"slice:{name}", {}).get("high")),
         })
 
     intent = slots.get("intent", {}).get("value")
@@ -313,7 +341,9 @@ def overview(store: ProjectStore, project: str, gate_report: dict,
         topics.append({"id": t["id"], "page": f"topic:{t['id']}", "kind": t["kind"],
                        "title": t["title"], "line": t["line"], "slice": t["slice"],
                        "illustration": bool(page.get("illustration")), "touches": touched,
-                       "stale": _stale(graph, manifest, page), **v4(page),
+                       "stale": _stale(graph, manifest, page,
+                                       slots.get(f"topic:{t['id']}", {}).get("high")),
+                       **v4(page),
                        "backlinks": len({x["from"] for x in back.get(t["id"], [])}),
                        "removed_links": _removed_links(page, targets)})
     # C17, reported and never refused (no metric gates): pages whose visual
@@ -419,7 +449,7 @@ def _plan(store: ProjectStore, project: str, events, full: bool = False) -> tupl
 
     def outdated(page) -> bool:
         # `full` (a person's ask, e.g. after the page prompts changed): every page is due.
-        return full or bool(_stale(graph, manifest, page["value"])
+        return full or bool(_stale(graph, manifest, page["value"], page.get("high"))
                     or _removed_links(page["value"], targets))
 
     items = [{"id": "slots", "kind": "slots", "target": None}]
@@ -629,7 +659,8 @@ def scope(store: ProjectStore, project: str, run_id: str, item_id: str, events) 
             "changed": None if changed is None else [
                 {"id": c, "now": str(_live_head(graph, parse(c))),
                  "area": _area(graph, manifest, _live_head(graph, parse(c)))} for c in moved],
-            "stale": _stale(graph, manifest, page), "page": page, **extra}
+            "stale": _stale(graph, manifest, page, (slots.get(item["id"]) or {}).get("high")),
+            "page": page, **extra}
 
 
 # -- 3. authored slots -----------------------------------------------------------
@@ -1094,7 +1125,8 @@ def submit_generation(store: ProjectStore, project: str, body: dict,
             _check_slot(chk, name, slots[name], topic_ids, first=first, targets=targets)
         at = now_fn()
         store.append_view(project, GENERATIONS, {"n": run["n"], "at": at, "run": run_id,
-                                                 "item": item_id, "slots": slots})
+                                                 "item": item_id, "slots": slots,
+                                                 "high": _high_water(graph)})
         added: list[dict] = []
         store.append_view(project, REQUESTS, {"id": run_id, "item": item_id,
                                               "status": "done", "at": at})
@@ -1142,7 +1174,8 @@ def pages(store: ProjectStore, project: str, as_of: Any = None) -> dict:
     back = _backlinks(slots)
     out = {}
     for name, s in slots.items():
-        rec = {**s, "stale": _stale(graph, manifest, s["value"])}
+        rec = {"n": s["n"], "value": s["value"],
+               "stale": _stale(graph, manifest, s["value"], s["high"])}
         pid = _page_id(name)
         if pid is not None:
             # v4 reads (contract §3b); empty or null on a v3 page.

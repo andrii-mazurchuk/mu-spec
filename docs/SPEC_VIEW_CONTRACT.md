@@ -247,6 +247,7 @@ A `slice:<name>` or `topic:<id>` slot whose value is `{html, plan?}` is a v6 pag
 - **`plan`** (optional): the agent's plan.md, ≤ 50,000 chars. It is stored beside the page so a reader can judge the reasoning; the UI does not show it yet.
 - **Nothing else is checked:** there is no kit and no block catalogue.
 - **What a v6 page cites** is every entry id its HTML names. Those ids drive `stale` and `coverage` exactly as cites do for v4. Coverage is reported, never refused.
+- **An example is not a stale cite** (12-29). Free prose names ids as examples ("S-9 becomes S-09"). An id the HTML names whose successor already existed when the page was written is skipped by `stale`. Each generation now stores `high`, the highest id number per layer at write time, and "already existed" means the successor's number ≤ `high`. A generation stored without `high` reads as before: every retired id it names is stale.
 - **Overview:** `shape: 6`, and the slice's `page: "topic"`.
 - **UI** (frontend 4a30c423): the page runs in the tier-3 sandbox (`sandbox="allow-scripts"`, the frame CSP first). The reader's theme colours are appended after the page's own CSS, so the host wins. The frame is viewport-high and scrolls inside itself.
 
