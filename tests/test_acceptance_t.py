@@ -213,18 +213,22 @@ def test_an_edits_patch_of_an_old_spec_entry_must_number_its_tests_too(store, pr
     assert status == 200, out
 
 
-def test_an_old_spec_grain_test_takes_a_prose_patch_under_acceptance(store, prompts):
-    """spec 12-28, cut 59: T-847 cited a retired test in prose, and no patch
-    of it was accepted -- it derives from an S and has no Harness: line, both
-    rules for NEW tests. A patch inherits its edges and stays grandfathered."""
+def test_an_old_spec_grain_test_is_never_patched_under_acceptance_only_retired(store, prompts):
+    """Andrey 12-30 (full migration, PU 347cc937): the 12-28 patch exemption
+    (cut 59, T-847) let S-grain tests live on under new ids (T-1044..1058).
+    Under acceptance an old S-grain test is folded into its S's numbered
+    Tests and retired, never patched. It still loads and serves as written."""
     mid = seed(store, prompts)
     assert add(store, prompts, mid, "T", "S-01", "judged by T-99 for the line")[0] == 200  # T-01
     rules(store, prompts, acceptance=True, harness=True)
     status, out = call(store, prompts, "POST", "/projects/m/amendments", {
         "in_response_to": mid,
         "entries": [{"supersedes": "T-01", "edits": [{"old": "T-99", "new": "S-01's numbered Tests"}]}]})
-    assert status == 200, out
-    assert add(store, prompts, mid, "T", "S-01", "Harness: none\nnew one")[0] == 400  # still no new T on S
+    assert status == 400, out
+    assert "retire" in out["error"] and "Tests:" in out["error"]
+    _, entry = call(store, prompts, "GET", "/projects/m/entries/T-01")
+    assert "T-99" in entry["body"]  # grandfathered: unchanged and still served
+    assert add(store, prompts, mid, "T", "S-01", "Harness: none\nnew one")[0] == 400  # no new T on S
 
 
 def test_a_path_inside_a_string_literal_is_fixture_data():

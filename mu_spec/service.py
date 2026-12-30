@@ -1185,10 +1185,15 @@ def _acceptance_refusals(layer: str, item: dict, items: list, acceptance: bool,
     if layer == TEST and BEHAVIOUR in parents and not acceptance:
         out.append("a test derives from a behaviour entry only when this project's test rules "
                    "turn `acceptance` on (get_test_rules); derive it from the spec entry it judges")
-    # An edits patch of an old S-grain test is not a new test on an S: its
-    # edges are inherited, and it stays grandfathered until its S changes
-    # (lazy sweep; spec 12-28, T-847's prose citation of a retired test).
-    if layer == TEST and SPEC in parents and acceptance and patched is None:
+    # Andrey 12-30 (PU 347cc937): an old S-grain test is no longer patched
+    # either. The 12-28 exemption (cut 59, T-847) let them live on under new
+    # ids. It is folded into its S's numbered Tests and retired; as written it
+    # still loads and serves (the back-compat rule).
+    if layer == TEST and SPEC in parents and acceptance and patched is not None:
+        out.append(f"this project's test rules turn `acceptance` on: an old test on a spec entry "
+                   f"is not patched -- fold its obligation into that S's numbered `{bodies.TESTS}` "
+                   "(a patch of the S) and retire the test (`retire: true`, `supersedes` it)")
+    elif layer == TEST and SPEC in parents and acceptance:
         out.append(f"this project's test rules turn `acceptance` on: an S's tests are its "
                    f"numbered `{bodies.TESTS}` clause, built at build time; a test entry derives "
                    "from the behaviour whose promise it checks on the public surface")
