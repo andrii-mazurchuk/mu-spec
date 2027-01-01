@@ -1204,28 +1204,50 @@ def _acceptance_refusals(layer: str, item: dict, items: list, acceptance: bool,
     return out
 
 
-def _retirement(position: int, item: dict, existing, acceptance: bool) -> dict:
-    """A tombstone for one test entry (PU 7d744849, 12-28): it supersedes a
-    live test and is never live itself, so the test leaves the graph with no
-    successor -- the exit a stranded S-grain test needs once the acceptance
-    switch refuses a test on a spec entry. Tests only, since nothing derives
-    from one; acceptance projects only, the one case that needs it."""
+def _test_only_spec(entry) -> bool:
+    """A spec entry that is only tests: `Interface: none` and no code fence --
+    the 'checks' S the 12-31 migration repairs wrote (PU 5820b245)."""
+    body = entry.body or ""
+    return "```" not in body and any(l.strip() == "Interface: none" for l in body.splitlines())
+
+
+def _retirement(position: int, item: dict, existing, acceptance: bool, manifest=None) -> dict:
+    """A tombstone that supersedes a live entry and is never live itself, so
+    the entry leaves the graph with no successor (PU 7d744849, 12-28).
+    Acceptance projects only. A test entry: the exit a stranded S-grain test
+    needs. A test-only spec entry (Andrey 01-01, PU 5820b245): the exit a
+    'checks' S needs once its cases are folded into their owning S -- only
+    when nothing derives from it, depends on it or implements it."""
     where = f"entries[{position}]"
     if item.get("retire") is not True:
         raise ServiceError(f"{where}: 'retire' is true or absent")
     if not acceptance:
         raise ServiceError(f"{where}: retiring a test is for projects whose test rules turn "
                            "`acceptance` on; elsewhere restate or reaffirm it")
-    if item.get("layer") != TEST:
-        raise ServiceError(f"{where}: only a test entry can be retired; anything else is "
-                           "superseded by a successor")
+    if item.get("layer") not in (TEST, SPEC):
+        raise ServiceError(f"{where}: only a test entry or a test-only spec entry can be "
+                           "retired; anything else is superseded by a successor")
     if item.get("derives_from") or item.get("depends_on") or "edits" in item:
         raise ServiceError(f"{where}: a retirement names only what it `supersedes` and why "
                            "(`body`); it has no edges and no edits")
     target = str(item.get("supersedes") or "")
     old = next((e for e in existing if str(e.id) == target), None)
-    if old is None or old.id.layer != TEST:
-        raise ServiceError(f"{where}: 'supersedes' must name the test entry to retire")
+    if old is None or old.id.layer != item.get("layer"):
+        raise ServiceError(f"{where}: 'supersedes' must name the {item.get('layer')} entry to retire")
+    if old.id.layer == SPEC:
+        if not _test_only_spec(old):
+            raise ServiceError(f"{where}: {target} is not test-only (`Interface: none`, no code "
+                               "fence): a spec entry with code is superseded by a successor, "
+                               "never retired")
+        graph = Graph(existing)
+        leaning = sorted({str(i) for i in graph.children(old.id) + graph.dependents(old.id)})
+        if leaning:
+            raise ServiceError(f"{where}: {target} still has {', '.join(leaning)} deriving from or "
+                               "depending on it; re-point those first")
+        files = sorted(p for p, ids in (manifest.modules if manifest else {}).items() if old.id in ids)
+        if files:
+            raise ServiceError(f"{where}: {target} is implemented by {', '.join(files)}; move its "
+                               "cases first and drop it from that module")
     return {**item, "derives_from": [], "depends_on": [],
             "title": item.get("title") or f"Retired: {old.display_title}"[:120],
             "body": item.get("body") or "Retired: the project's acceptance tests and the "
@@ -1388,7 +1410,7 @@ def _submit_amendment(
         if layer not in ALL_LAYERS:
             raise ServiceError(f"entry layer must be one of {ALL_LAYERS}")
         if item.get("retire") is not None:
-            item = _retirement(position, item, existing, acceptance)
+            item = _retirement(position, item, existing, acceptance, manifest)
             items[position] = item
         if not item.get("title") and item.get("supersedes"):
             # MS-32 (C-Q9): a replacement with no title keeps the old one.
